@@ -1,0 +1,239 @@
+// Pure functions that change State. The main process owns State and calls these.
+import type { AppDef, Space, State, TempTab } from './types'
+
+const SPACE_COLORS = ['#B8CCD0', '#C9C3EE', '#F3C9B6', '#BFE0C8', '#F2DFA7', '#E9C1D3']
+
+export function newId(prefix: string): string {
+  return `${prefix}-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`
+}
+
+export function defaultState(): State {
+  const space: Space = { id: 'space-work', name: 'Work', icon: '✱', color: SPACE_COLORS[0], appIds: [], tabIds: [] }
+  return {
+    version: 1,
+    apps: {},
+    tabs: {},
+    spaces: [space],
+    favoriteIds: [],
+    activeSpaceId: space.id,
+    activeView: {},
+    splitView: {},
+    settings: { badgeStyle: 'dot', muteAll: false, sidebarWidth: 240, sidebarHidden: false },
+  }
+}
+
+/** Fill in anything missing from a state file written by an older or broken version. */
+export function normalize(raw: unknown): State {
+  const base = defaultState()
+  if (!raw || typeof raw !== 'object') return base
+  const s = raw as Partial<State>
+  const apps = s.apps && typeof s.apps === 'object' ? s.apps : {}
+  const tabs: Record<string, TempTab> = {}
+  for (const [id, t] of Object.entries(s.tabs ?? {})) if (t && apps[t.appId]) tabs[id] = t
+  const spaces = Array.isArray(s.spaces) && s.spaces.length > 0 ? s.spaces : base.spaces
+  const fixed = spaces.map((sp) => ({
+    ...sp,
+    appIds: (sp.appIds ?? []).filter((id) => apps[id]),
+    tabIds: (sp.tabIds ?? []).filter((id) => tabs[id]),
+  }))
+  const activeSpaceId = fixed.some((sp) => sp.id === s.activeSpaceId) ? s.activeSpaceId! : fixed[0].id
+  return {
+    version: 1,
+    apps,
+    tabs,
+    spaces: fixed,
+    favoriteIds: (s.favoriteIds ?? []).filter((id) => apps[id]),
+    activeSpaceId,
+    activeView: s.activeView ?? {},
+    splitView: s.splitView ?? {},
+    settings: { ...base.settings, ...(s.settings ?? {}) },
+  }
+}
+
+export function activeSpace(state: State): Space {
+  return state.spaces.find((s) => s.id === state.activeSpaceId) ?? state.spaces[0]
+}
+
+/** The app whose login a view uses: the app itself, or the app a temp tab came from. */
+export function appIdOfView(state: State, viewId: string): string | undefined {
+  if (state.apps[viewId]) return viewId
+  return state.tabs[viewId]?.appId
+}
+
+export function partitionOf(appId: string): string {
+  return `persist:app-${appId}`
+}
+
+/** Views that can be shown in a space: favorites, pinned apps and its temp tabs. */
+export function viewsInSpace(state: State, space: Space): string[] {
+  return [...state.favoriteIds, ...space.appIds.filter((id) => !state.favoriteIds.includes(id)), ...space.tabIds]
+}
+
+/** The view to show for a space; falls back to the first view if the saved one is gone. */
+export function currentView(state: State, spaceId = state.activeSpaceId): string | undefined {
+  const space = state.spaces.find((s) => s.id === spaceId)
+  if (!space) return undefined
+  const views = viewsInSpace(state, space)
+  const saved = state.activeView[spaceId]
+  return saved && views.includes(saved) ? saved : views[0]
+}
+
+export function normalizeUrl(input: string): string {
+  const text = input.trim()
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(text)) return text
+  return `https://${text}`
+}
+
+export function addApp(state: State, opts: { name: string; url: string; spaceId?: string; favorite?: boolean }): { state: State; id: string } {
+  const id = newId('app')
+  const url = normalizeUrl(opts.url)
+  const name = opts.name.trim() || hostLabel(url)
+  const app: AppDef = { id, name, url }
+  const spaceId = opts.spaceId ?? state.activeSpaceId
+  const next: State = {
+    ...state,
+    apps: { ...state.apps, [id]: app },
+    favoriteIds: opts.favorite ? [...state.favoriteIds, id] : state.favoriteIds,
+    spaces: opts.favorite ? state.spaces : state.spaces.map((s) => (s.id === spaceId ? { ...s, appIds: [...s.appIds, id] } : s)),
+    activeView: { ...state.activeView, [spaceId]: id },
+  }
+  return { state: next, id }
+}
+
+export function updateApp(state: State, id: string, patch: Partial<Omit<AppDef, 'id'>>): State {
+  const app = state.apps[id]
+  if (!app) return state
+  const fixed = patch.url !== undefined ? { ...patch, url: normalizeUrl(patch.url) } : patch
+  return { ...state, apps: { ...state.apps, [id]: { ...app, ...fixed } } }
+}
+
+export function removeApp(state: State, id: string): State {
+  if (!state.apps[id]) return state
+  const apps = { ...state.apps }
+  delete apps[id]
+  const tabs = Object.fromEntries(Object.entries(state.tabs).filter(([, t]) => t.appId !== id))
+  return {
+    ...state,
+    apps,
+    tabs,
+    favoriteIds: state.favoriteIds.filter((x) => x !== id),
+    spaces: state.spaces.map((s) => ({ ...s, appIds: s.appIds.filter((x) => x !== id), tabIds: s.tabIds.filter((t) => tabs[t]) })),
+  }
+}
+
+export function setFavorite(state: State, id: string, favorite: boolean, spaceId = state.activeSpaceId): State {
+  if (!state.apps[id]) return state
+  if (favorite) {
+    return {
+      ...state,
+      favoriteIds: state.favoriteIds.includes(id) ? state.favoriteIds : [...state.favoriteIds, id],
+      spaces: state.spaces.map((s) => ({ ...s, appIds: s.appIds.filter((x) => x !== id) })),
+    }
+  }
+  return {
+    ...state,
+    favoriteIds: state.favoriteIds.filter((x) => x !== id),
+    spaces: state.spaces.map((s) => (s.id === spaceId && !s.appIds.includes(id) ? { ...s, appIds: [...s.appIds, id] } : s)),
+  }
+}
+
+/** Move an item inside a list (favorites, pinned apps or tabs). */
+export function moveInList(list: string[], id: string, toIndex: number): string[] {
+  const from = list.indexOf(id)
+  if (from < 0) return list
+  const next = list.filter((x) => x !== id)
+  next.splice(Math.max(0, Math.min(toIndex, next.length)), 0, id)
+  return next
+}
+
+/** Add a temp tab at the top of the space where it was opened. */
+export function addTab(state: State, opts: { appId: string; url: string; spaceId?: string; select?: boolean }): { state: State; id: string } {
+  const id = newId('tab')
+  const spaceId = opts.spaceId ?? state.activeSpaceId
+  const tab: TempTab = { id, appId: opts.appId, url: opts.url }
+  return {
+    id,
+    state: {
+      ...state,
+      tabs: { ...state.tabs, [id]: tab },
+      spaces: state.spaces.map((s) => (s.id === spaceId ? { ...s, tabIds: [id, ...s.tabIds] } : s)),
+      activeView: opts.select === false ? state.activeView : { ...state.activeView, [spaceId]: id },
+    },
+  }
+}
+
+export function updateTab(state: State, id: string, patch: Partial<Omit<TempTab, 'id' | 'appId'>>): State {
+  const tab = state.tabs[id]
+  if (!tab) return state
+  return { ...state, tabs: { ...state.tabs, [id]: { ...tab, ...patch } } }
+}
+
+/** Close a temp tab. The tab below it (or above, if it was last) becomes active, like Arc. */
+export function closeTab(state: State, id: string): State {
+  if (!state.tabs[id]) return state
+  const tabs = { ...state.tabs }
+  delete tabs[id]
+  const activeView = { ...state.activeView }
+  const splitView = { ...state.splitView }
+  const spaces = state.spaces.map((s) => {
+    const i = s.tabIds.indexOf(id)
+    if (i < 0) return s
+    const tabIds = s.tabIds.filter((x) => x !== id)
+    if (activeView[s.id] === id) activeView[s.id] = tabIds[i] ?? tabIds[i - 1]
+    if (splitView[s.id] === id) delete splitView[s.id]
+    return { ...s, tabIds }
+  })
+  return { ...state, tabs, spaces, activeView, splitView }
+}
+
+export function addSpace(state: State, opts: { name: string; icon?: string; color?: string }): { state: State; id: string } {
+  const id = newId('space')
+  const color = opts.color ?? SPACE_COLORS[state.spaces.length % SPACE_COLORS.length]
+  const space: Space = { id, name: opts.name.trim() || 'Space', icon: opts.icon?.trim() || '●', color, appIds: [], tabIds: [] }
+  return { id, state: { ...state, spaces: [...state.spaces, space], activeSpaceId: id } }
+}
+
+export function updateSpace(state: State, id: string, patch: Partial<Pick<Space, 'name' | 'icon' | 'color'>>): State {
+  return { ...state, spaces: state.spaces.map((s) => (s.id === id ? { ...s, ...patch } : s)) }
+}
+
+/** Delete a space and its temp tabs. Its pinned apps stay if another space or the favorites use them. */
+export function removeSpace(state: State, id: string): State {
+  if (state.spaces.length <= 1) return state
+  const space = state.spaces.find((s) => s.id === id)
+  if (!space) return state
+  let next: State = { ...state, spaces: state.spaces.filter((s) => s.id !== id) }
+  for (const tabId of space.tabIds) next = closeTab(next, tabId)
+  for (const appId of space.appIds) {
+    const usedElsewhere = next.favoriteIds.includes(appId) || next.spaces.some((s) => s.appIds.includes(appId))
+    if (!usedElsewhere) next = removeApp(next, appId)
+  }
+  if (next.activeSpaceId === id) next = { ...next, activeSpaceId: next.spaces[0].id }
+  return next
+}
+
+export function selectView(state: State, viewId: string): State {
+  const space = activeSpace(state)
+  if (!viewsInSpace(state, space).includes(viewId)) return state
+  return { ...state, activeView: { ...state.activeView, [space.id]: viewId } }
+}
+
+export function selectSpace(state: State, spaceId: string): State {
+  if (!state.spaces.some((s) => s.id === spaceId)) return state
+  return { ...state, activeSpaceId: spaceId }
+}
+
+/** Space n (1-based), for ⌘1–9. */
+export function spaceAt(state: State, n: number): string | undefined {
+  return state.spaces[n - 1]?.id
+}
+
+export function hostLabel(url: string): string {
+  try {
+    const host = new URL(url).hostname.replace(/^www\./, '')
+    const name = host.split('.')[0] ?? host
+    return name.charAt(0).toUpperCase() + name.slice(1)
+  } catch {
+    return url
+  }
+}

@@ -1,0 +1,136 @@
+import { describe, expect, it } from 'vitest'
+import {
+  addApp,
+  addSpace,
+  addTab,
+  closeTab,
+  currentView,
+  defaultState,
+  moveInList,
+  normalize,
+  normalizeUrl,
+  removeApp,
+  removeSpace,
+  setFavorite,
+} from '../src/shared/model'
+import { decideOpen, looksLikeUrl, shouldGoHome, suggest, unreadFromTitle } from '../src/shared/logic'
+
+describe('apps and spaces', () => {
+  it('pins a new app in the current space and selects it', () => {
+    const { state, id } = addApp(defaultState(), { name: 'X', url: 'x.com' })
+    expect(state.apps[id].url).toBe('https://x.com')
+    expect(state.spaces[0].appIds).toEqual([id])
+    expect(currentView(state)).toBe(id)
+  })
+
+  it('favorites show in every space and are not pinned twice', () => {
+    let { state, id } = addApp(defaultState(), { name: 'Gmail', url: 'https://mail.google.com' })
+    state = setFavorite(state, id, true)
+    expect(state.favoriteIds).toEqual([id])
+    expect(state.spaces[0].appIds).toEqual([])
+    const second = addSpace(state, { name: 'SNS' })
+    expect(currentView(second.state, second.id)).toBe(id)
+  })
+
+  it('removing an app also closes the tabs it opened', () => {
+    let { state, id } = addApp(defaultState(), { name: 'X', url: 'x.com' })
+    const t = addTab(state, { appId: id, url: 'https://x.com/a' })
+    state = removeApp(t.state, id)
+    expect(state.tabs).toEqual({})
+    expect(state.spaces[0].tabIds).toEqual([])
+  })
+
+  it('keeps the last space', () => {
+    const s = defaultState()
+    expect(removeSpace(s, s.spaces[0].id).spaces).toHaveLength(1)
+  })
+
+  it('removing a space drops apps used only there', () => {
+    let s = defaultState()
+    const sp = addSpace(s, { name: 'B' })
+    const a = addApp(sp.state, { name: 'Only', url: 'a.com', spaceId: sp.id })
+    s = removeSpace(a.state, sp.id)
+    expect(s.apps[a.id]).toBeUndefined()
+    expect(s.activeSpaceId).toBe(s.spaces[0].id)
+  })
+})
+
+describe('temp tabs', () => {
+  it('puts new tabs on top and selects them', () => {
+    let { state, id: app } = addApp(defaultState(), { name: 'X', url: 'x.com' })
+    const a = addTab(state, { appId: app, url: 'https://x.com/1' })
+    const b = addTab(a.state, { appId: app, url: 'https://x.com/2' })
+    expect(b.state.spaces[0].tabIds).toEqual([b.id, a.id])
+    expect(currentView(b.state)).toBe(b.id)
+  })
+
+  it('closing the selected tab selects the next one down, then the one above', () => {
+    let { state, id: app } = addApp(defaultState(), { name: 'X', url: 'x.com' })
+    const a = addTab(state, { appId: app, url: 'https://x.com/1' })
+    const b = addTab(a.state, { appId: app, url: 'https://x.com/2' })
+    state = closeTab(b.state, b.id)
+    expect(currentView(state)).toBe(a.id)
+    state = closeTab(state, a.id)
+    expect(currentView(state)).toBe(app)
+  })
+})
+
+describe('normalize', () => {
+  it('drops broken references', () => {
+    const s = normalize({ apps: {}, tabs: { t: { id: 't', appId: 'gone', url: 'x' } }, spaces: [{ id: 's', name: 'S', icon: 'S', color: '#fff', appIds: ['gone'], tabIds: ['t'] }] })
+    expect(s.tabs).toEqual({})
+    expect(s.spaces[0].appIds).toEqual([])
+    expect(s.activeSpaceId).toBe('s')
+  })
+  it('falls back to defaults for junk', () => {
+    expect(normalize(null).spaces).toHaveLength(1)
+  })
+})
+
+describe('helpers', () => {
+  it('normalizes urls', () => {
+    expect(normalizeUrl(' notion.so ')).toBe('https://notion.so')
+    expect(normalizeUrl('http://localhost:3000')).toBe('http://localhost:3000')
+  })
+  it('moves items', () => {
+    expect(moveInList(['a', 'b', 'c'], 'c', 0)).toEqual(['c', 'a', 'b'])
+    expect(moveInList(['a', 'b'], 'z', 0)).toEqual(['a', 'b'])
+  })
+  it('decides where links open', () => {
+    expect(decideOpen('https://a.com', 'foreground-tab')).toBe('tab')
+    expect(decideOpen('https://a.com', 'background-tab')).toBe('tab')
+    expect(decideOpen('https://accounts.google.com', 'new-window')).toBe('popup')
+    expect(decideOpen('mailto:a@b.c', 'foreground-tab')).toBe('external')
+    expect(decideOpen('file:///etc/passwd', 'foreground-tab')).toBe('deny')
+  })
+  it('reads unread counts from titles', () => {
+    expect(unreadFromTitle('(3) Home / X')).toBe(3)
+    expect(unreadFromTitle('Inbox (12) - me@example.com - Gmail')).toBe(12)
+    expect(unreadFromTitle('Slack')).toBe(0)
+  })
+  it('recognizes urls', () => {
+    expect(looksLikeUrl('github.com/pulls')).toBe(true)
+    expect(looksLikeUrl('hello world')).toBe(false)
+    expect(looksLikeUrl('gmail')).toBe(false)
+  })
+  it('goes home only after leaving the app site', () => {
+    expect(shouldGoHome('https://x.com', 'https://x.com/home')).toBe(false)
+    expect(shouldGoHome('https://x.com', 'https://t.co/abc')).toBe(true)
+  })
+})
+
+describe('command bar', () => {
+  it('ranks apps, then tabs, then history', () => {
+    let { state, id: gh } = addApp(defaultState(), { name: 'GitHub', url: 'github.com' })
+    const t = addTab(state, { appId: gh, url: 'https://github.com/pulls' })
+    state = t.state
+    const views = { [t.id]: { url: 'https://github.com/pulls', title: 'GitHub pulls', canGoBack: false, canGoForward: false, loading: false, unread: 0 } }
+    const res = suggest(state, views, [{ url: 'https://github.com/issues', title: 'Issues', at: 1 }], 'git', gh)
+    expect(res.map((r) => r.kind)).toEqual(['app', 'tab', 'history'])
+  })
+  it('offers to open a typed url in the current app', () => {
+    const { state, id } = addApp(defaultState(), { name: 'X', url: 'x.com' })
+    const res = suggest(state, {}, [], 'x.com/settings', id)
+    expect(res.some((r) => r.kind === 'url' && r.appId === id)).toBe(true)
+  })
+})
