@@ -41,6 +41,8 @@ export interface Settings {
   muteAll: boolean
   sidebarWidth: number
   sidebarHidden: boolean
+  /** Arc's toolbar across the top of the window (URL in the middle). Off puts the URL in the sidebar. */
+  topBar: boolean
 }
 
 export interface State {

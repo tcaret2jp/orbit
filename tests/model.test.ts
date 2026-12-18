@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import * as M from "../src/shared/model"
 import {
   addApp,
   addSpace,
@@ -195,5 +196,16 @@ describe('extensions', () => {
     expect(extensionIdFrom(id)).toBe(id)
     expect(extensionIdFrom(`https://chromewebstore.google.com/detail/ublock-origin-lite/${id}?hl=ja`)).toBe(id)
     expect(extensionIdFrom('https://example.com/')).toBeUndefined()
+  })
+})
+
+describe('settings', () => {
+  it('keeps only valid values and clamps the sidebar width', () => {
+    const s = M.defaultState().settings
+    expect(s.topBar).toBe(true)
+    const bad = { topBar: 'yes', sidebarWidth: 9999, badgeStyle: 'huge', extra: 1 } as unknown as Partial<typeof s>
+    const next = M.patchSettings(s, bad)
+    expect(next).toEqual({ ...s, sidebarWidth: 360 })
+    expect(M.patchSettings(s, { topBar: false }).topBar).toBe(false)
   })
 })

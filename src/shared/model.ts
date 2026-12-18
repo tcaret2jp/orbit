@@ -1,5 +1,5 @@
 // Pure functions that change State. The main process owns State and calls these.
-import type { AppDef, Space, State, TempTab } from './types'
+import type { AppDef, Settings, Space, State, TempTab } from './types'
 
 const SPACE_COLORS = ['#B8CCD0', '#C9C3EE', '#F3C9B6', '#BFE0C8', '#F2DFA7', '#E9C1D3']
 
@@ -18,11 +18,24 @@ export function defaultState(): State {
     activeSpaceId: space.id,
     activeView: {},
     splitView: {},
-    settings: { badgeStyle: 'dot', muteAll: false, sidebarWidth: 240, sidebarHidden: false },
+    settings: { badgeStyle: 'dot', muteAll: false, sidebarWidth: 240, sidebarHidden: false, topBar: true },
   }
 }
 
 /** Fill in anything missing from a state file written by an older or broken version. */
+/** Apply a settings change from the UI, keeping only known keys with values of the right kind. */
+export function patchSettings(current: Settings, patch: Partial<Settings>): Settings {
+  const next = { ...current }
+  if (patch.badgeStyle === 'dot' || patch.badgeStyle === 'number') next.badgeStyle = patch.badgeStyle
+  if (typeof patch.muteAll === 'boolean') next.muteAll = patch.muteAll
+  if (typeof patch.sidebarHidden === 'boolean') next.sidebarHidden = patch.sidebarHidden
+  if (typeof patch.topBar === 'boolean') next.topBar = patch.topBar
+  if (typeof patch.sidebarWidth === 'number' && Number.isFinite(patch.sidebarWidth)) {
+    next.sidebarWidth = Math.min(360, Math.max(200, Math.round(patch.sidebarWidth)))
+  }
+  return next
+}
+
 export function normalize(raw: unknown): State {
   const base = defaultState()
   if (!raw || typeof raw !== 'object') return base

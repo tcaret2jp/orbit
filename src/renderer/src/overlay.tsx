@@ -193,27 +193,66 @@ function AppDialog({ state, mode }: { state: State; mode: Extract<OverlayMode, {
   )
 }
 
-function SpaceDialog({ state, spaceId }: { state: State; spaceId?: string }) {
+/** The last whole character typed or picked, so a picked emoji replaces the old one (flags and families stay whole). */
+function lastGrapheme(text: string): string {
+  const parts = [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(text.trim())]
+  return parts.length ? parts[parts.length - 1].segment : ''
+}
+
+function SpaceDialog({ state, spaceId, platform }: { state: State; spaceId?: string; platform: string }) {
   const editing = spaceId ? state.spaces.find((s) => s.id === spaceId) : undefined
   const [name, setName] = useState(editing?.name ?? '')
   const [icon, setIcon] = useState(editing?.icon ?? '')
   const [color, setColor] = useState(editing?.color ?? COLORS[state.spaces.length % COLORS.length])
-  const ref = useRef<HTMLInputElement>(null)
-  useEffect(() => ref.current?.focus(), [])
+  const nameRef = useRef<HTMLInputElement>(null)
+  const iconRef = useRef<HTMLInputElement>(null)
+  const hasPicker = platform === 'darwin' || platform === 'win32'
+  // Editing a space starts at its icon with the emoji picker open, like clicking the icon in Arc.
+  useEffect(() => {
+    if (editing && hasPicker) pickEmoji()
+    else nameRef.current?.focus()
+  }, [])
+  function pickEmoji() {
+    iconRef.current?.focus()
+    iconRef.current?.select()
+    if (hasPicker) send({ type: 'emojiPanel' })
+  }
   const save = () => {
     if (editing) send({ type: 'updateSpace', spaceId: editing.id, name, icon, color })
     else send({ type: 'addSpace', name, icon, color })
   }
   return (
     <Dialog title={editing ? 'スペースを編集' : 'スペースを追加'} onSubmit={save}>
-      <label>
-        名前
-        <input ref={ref} value={name} placeholder="仕事" onInput={(e) => setName((e.target as HTMLInputElement).value)} />
-      </label>
-      <label>
-        アイコン（絵文字か1文字）
-        <input value={icon} maxLength={4} placeholder="💼" onInput={(e) => setIcon((e.target as HTMLInputElement).value)} />
-      </label>
+      <div class="space-fields">
+        <input
+          ref={iconRef}
+          class="emoji-field"
+          value={icon}
+          placeholder="🙂"
+          aria-label="アイコン"
+          title={hasPicker ? 'クリックで絵文字を選ぶ' : '絵文字か1文字'}
+          onClick={pickEmoji}
+          onInput={(e) => {
+            // Leave a Japanese IME conversion alone until it is confirmed.
+            if ((e as InputEvent).isComposing) return
+            const el = e.target as HTMLInputElement
+            const next = lastGrapheme(el.value)
+            el.value = next
+            setIcon(next)
+          }}
+          onCompositionEnd={(e) => {
+            const el = e.target as HTMLInputElement
+            const next = lastGrapheme(el.value)
+            el.value = next
+            setIcon(next)
+          }}
+        />
+        <label>
+          名前
+          <input ref={nameRef} value={name} placeholder="仕事" onInput={(e) => setName((e.target as HTMLInputElement).value)} />
+        </label>
+      </div>
+      {hasPicker && <p class="note">アイコンをクリックすると絵文字ピッカーが開きます（{platform === 'darwin' ? '⌃⌘Space' : 'Win + .'} でも開けます）。</p>}
       <div class="swatches">
         {COLORS.map((c) => (
           <button type="button" key={c} aria-label={c} class={c === color ? 'on' : ''} style={{ background: c }} onClick={() => setColor(c)} />
@@ -282,6 +321,10 @@ function SettingsDialog({ state }: { state: State }) {
           <input type="checkbox" checked={s.muteAll} onChange={(e) => send({ type: 'settings', patch: { muteAll: (e.target as HTMLInputElement).checked } })} />
           すべての通知をミュート
         </label>
+        <label class="check">
+          <input type="checkbox" checked={s.topBar} onChange={(e) => send({ type: 'settings', patch: { topBar: (e.target as HTMLInputElement).checked } })} />
+          ツールバーを上に表示（オフで URL 欄をサイドバーに）
+        </label>
         <label>
           未読の表示
           <select value={s.badgeStyle} onChange={(e) => send({ type: 'settings', patch: { badgeStyle: (e.target as HTMLSelectElement).value as 'dot' | 'number' } })}>
@@ -348,9 +391,9 @@ function Overlay() {
     case 'editApp':
       return <AppDialog key={JSON.stringify(mode)} state={snap.state} mode={mode} />
     case 'addSpace':
-      return <SpaceDialog key="new" state={snap.state} />
+      return <SpaceDialog key="new" state={snap.state} platform={snap.runtime.platform} />
     case 'editSpace':
-      return <SpaceDialog key={mode.spaceId} state={snap.state} spaceId={mode.spaceId} />
+      return <SpaceDialog key={mode.spaceId} state={snap.state} spaceId={mode.spaceId} platform={snap.runtime.platform} />
     case 'settings':
       return <SettingsDialog state={snap.state} />
     case 'peek':

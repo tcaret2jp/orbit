@@ -21,6 +21,8 @@ export type Command =
   | { type: 'pick'; suggestion: Suggestion }
   | { type: 'navigate'; url: string }
   | { type: 'settings'; patch: Partial<Settings> }
+  /** Open the system emoji picker (macOS Character Viewer) for the focused field. */
+  | { type: 'emojiPanel' }
   | { type: 'contextMenu'; target: 'app' | 'tab' | 'space'; id: string }
   | { type: 'peekToTab' }
   | { type: 'toggleSplit' }

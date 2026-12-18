@@ -11,6 +11,13 @@ import { preparePartition } from './permissions'
 
 const PAD = 8
 const PEEK_BAR = 36
+/** Height of the toolbar across the top of the window, when it is shown. */
+export const TOP_BAR = 40
+
+/** Keeps the macOS window buttons centred in whichever bar holds them. */
+function trafficLights(topBar: boolean): { x: number; y: number } {
+  return topBar ? { x: 16, y: 13 } : { x: 16, y: 17 }
+}
 
 function rendererUrl(page: 'index' | 'overlay'): { url?: string; file?: string } {
   const dev = process.env.ELECTRON_RENDERER_URL
@@ -56,7 +63,7 @@ export class Orbit {
       show: false,
       title: 'Orbit',
       backgroundColor: M.activeSpace(this.state).color,
-      ...(isMac ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 16, y: 16 } } : {}),
+      ...(isMac ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: trafficLights(this.state.settings.topBar) } : {}),
       webPreferences: { preload: join(__dirname, '../preload/sidebar.js'), sandbox: true, contextIsolation: true },
     })
     loadPage(this.win.webContents, 'index')
@@ -98,12 +105,16 @@ export class Orbit {
   /** Save and send the new state. `reshow` puts the right views back in the window. */
   setState(next: State, reshow = true): void {
     const spaceChanged = next.activeSpaceId !== this.state.activeSpaceId
+    const topBarChanged = next.settings.topBar !== this.state.settings.topBar
     const before = M.currentView(this.state)
     const after = M.currentView(next)
     if (!spaceChanged && before && after && before !== after) this.previousView.set(next.activeSpaceId, before)
     if (after !== before) this.focusedView = after
     this.store.set(next)
     if (spaceChanged) this.win.setBackgroundColor(M.activeSpace(next).color)
+    if (process.platform === 'darwin' && topBarChanged) {
+      this.win.setWindowButtonPosition(trafficLights(next.settings.topBar))
+    }
     this.broadcast(CH.state, next)
     if (reshow) this.show()
   }
@@ -298,7 +309,8 @@ export class Orbit {
     const [w, h] = this.win.getContentSize()
     const s = this.state.settings
     const left = s.sidebarHidden ? PAD : s.sidebarWidth
-    return { x: left, y: PAD, width: Math.max(100, w - left - PAD), height: Math.max(100, h - PAD * 2) }
+    const top = s.topBar ? TOP_BAR : PAD
+    return { x: left, y: top, width: Math.max(100, w - left - PAD), height: Math.max(100, h - top - PAD) }
   }
 
   layout(): void {
@@ -608,7 +620,10 @@ export class Orbit {
         this.navigate(cmd.url)
         break
       case 'settings':
-        this.setState({ ...s, settings: { ...s.settings, ...cmd.patch } })
+        this.setState({ ...s, settings: M.patchSettings(s.settings, cmd.patch) })
+        break
+      case 'emojiPanel':
+        if (app.isEmojiPanelSupported()) app.showEmojiPanel()
         break
       case 'contextMenu':
         this.sidebarMenu(cmd.target, cmd.id)

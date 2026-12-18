@@ -52,6 +52,7 @@ function selfTest(o: Orbit): void {
     }
     if (what === 'ext') o.run({ type: 'installExtension', idOrUrl: 'ddkjiahejlhfcafbddmgiahcphecmpfh' })
     if (what === 'settings') o.run({ type: 'openOverlay', mode: { kind: 'settings' } })
+    if (what === 'space') o.run({ type: 'openOverlay', mode: { kind: 'editSpace', spaceId: o.state.activeSpaceId } })
     if (what === 'command') o.run({ type: 'openOverlay', mode: { kind: 'command', editUrl: false } })
     if (what === 'peek') {
       const id = o.activeViewId()

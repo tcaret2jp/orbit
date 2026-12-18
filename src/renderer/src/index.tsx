@@ -43,6 +43,95 @@ function useDrag() {
   return props
 }
 
+/** The view the URL field and back/forward act on: the focused pane in Split View. */
+function focusedOf(snap: Snapshot): string | undefined {
+  return snap.runtime.focusedViewId ?? currentView(snap.state)
+}
+
+function SidebarToggle() {
+  return (
+    <button class="icon" title="サイドバーを隠す・出す (⌘S)" onClick={() => send({ type: 'toggleSidebar' })}>
+      <Icon name="sidebar" />
+    </button>
+  )
+}
+
+function SplitButton({ on }: { on: boolean }) {
+  return (
+    <button class={`icon ${on ? 'active' : ''}`} title="Split View (⌘⇧=)" onClick={() => send({ type: 'toggleSplit' })}>
+      <Icon name="split" />
+    </button>
+  )
+}
+
+function NavButtons({ cur }: { cur: ViewInfo | undefined }) {
+  return (
+    <>
+      <button class="icon" title="戻る (⌘[)" disabled={!cur?.canGoBack} onClick={() => send({ type: 'back' })}>
+        <Icon name="back" />
+      </button>
+      <button class="icon" title="進む (⌘])" disabled={!cur?.canGoForward} onClick={() => send({ type: 'forward' })}>
+        <Icon name="forward" />
+      </button>
+      <button class="icon" title="再読み込み (⌘R)" onClick={() => send({ type: 'reload' })}>
+        <Icon name="reload" />
+      </button>
+    </>
+  )
+}
+
+function UrlButton({ snap }: { snap: Snapshot }) {
+  const { state, runtime } = snap
+  const focused = focusedOf(snap)
+  const cur = focused ? runtime.views[focused] : undefined
+  const url = focused ? (cur?.url ?? state.apps[focused]?.url ?? state.tabs[focused]?.url) : undefined
+  return (
+    <button class="url" title="URL を変える (⌘L)" onClick={() => send({ type: 'openOverlay', mode: { kind: 'command', editUrl: true } })}>
+      {cur?.loading ? <span class="spinner" /> : null}
+      <span class="label">{hostOf(url) || 'アプリを選ぶ'}</span>
+    </button>
+  )
+}
+
+function Extensions({ snap }: { snap: Snapshot }) {
+  const { runtime } = snap
+  if (!runtime.activePartition || runtime.activeWebContentsId === undefined) return null
+  return (
+    <browser-action-list
+      key={`${runtime.activePartition}:${runtime.extensionsVersion}`}
+      class="extensions"
+      partition={runtime.activePartition}
+      tab={String(runtime.activeWebContentsId)}
+      alignment="bottom right"
+    />
+  )
+}
+
+/** Arc's toolbar across the window: controls over the sidebar, the URL over the page, Split View at the right. */
+function TopBar({ snap }: { snap: Snapshot }) {
+  const { state, runtime } = snap
+  const focused = focusedOf(snap)
+  const cur = focused ? runtime.views[focused] : undefined
+  const isMac = runtime.platform === 'darwin'
+  const left = state.settings.sidebarHidden ? undefined : `${state.settings.sidebarWidth}px`
+  return (
+    <div class={`windowbar ${isMac ? 'mac' : ''}`}>
+      <div class="windowbar-left" style={{ width: left }}>
+        <SidebarToggle />
+        <span class="grow" />
+        <NavButtons cur={cur} />
+      </div>
+      <div class="windowbar-center">
+        <UrlButton snap={snap} />
+        <Extensions snap={snap} />
+      </div>
+      <div class="windowbar-right">
+        <SplitButton on={!!state.splitView[state.activeSpaceId]} />
+      </div>
+    </div>
+  )
+}
+
 function Sidebar({ snap }: { snap: Snapshot }) {
   const drag = useDrag()
   const wheel = useRef({ x: 0, t: 0 })
@@ -53,7 +142,6 @@ function Sidebar({ snap }: { snap: Snapshot }) {
   // The URL field and back/forward follow the focused pane in Split View.
   const focused = runtime.focusedViewId ?? current
   const info = (id: string): ViewInfo | undefined => runtime.views[id]
-  const currentUrl = focused ? (info(focused)?.url ?? state.apps[focused]?.url ?? state.tabs[focused]?.url) : undefined
   const onClass = (id: string) => (current === id ? 'on' : split === id ? 'on split' : '')
   const pinned = space.appIds.filter((id) => !state.favoriteIds.includes(id))
   const isMac = runtime.platform === 'darwin'
@@ -93,41 +181,21 @@ function Sidebar({ snap }: { snap: Snapshot }) {
   )
 
   return (
-    <div class={`sidebar ${isMac ? 'mac' : ''}`} style={{ width: `${state.settings.sidebarWidth}px` }} onWheel={onWheel}>
-      <div class="topbar">
-        <button class="icon" title="サイドバーを隠す (⌘S)" onClick={() => send({ type: 'toggleSidebar' })}>
-          <Icon name="sidebar" />
-        </button>
-        <span class="grow" />
-        <button class={`icon ${split ? 'active' : ''}`} title="Split View (⌘⇧=)" onClick={() => send({ type: 'toggleSplit' })}>
-          <Icon name="split" />
-        </button>
-        <button class="icon" title="戻る (⌘[)" disabled={!cur?.canGoBack} onClick={() => send({ type: 'back' })}>
-          <Icon name="back" />
-        </button>
-        <button class="icon" title="進む (⌘])" disabled={!cur?.canGoForward} onClick={() => send({ type: 'forward' })}>
-          <Icon name="forward" />
-        </button>
-        <button class="icon" title="再読み込み (⌘R)" onClick={() => send({ type: 'reload' })}>
-          <Icon name="reload" />
-        </button>
-      </div>
-
-      <div class="urlbar">
-        <button class="url" title="URL を変える (⌘L)" onClick={() => send({ type: 'openOverlay', mode: { kind: 'command', editUrl: true } })}>
-          {cur?.loading ? <span class="spinner" /> : null}
-          <span class="label">{hostOf(currentUrl) || 'アプリを選ぶ'}</span>
-        </button>
-        {runtime.activePartition && runtime.activeWebContentsId !== undefined && (
-          <browser-action-list
-            key={`${runtime.activePartition}:${runtime.extensionsVersion}`}
-            class="extensions"
-            partition={runtime.activePartition}
-            tab={String(runtime.activeWebContentsId)}
-            alignment="bottom right"
-          />
-        )}
-      </div>
+    <div class={`sidebar ${isMac && !state.settings.topBar ? 'mac' : ''}`} style={{ width: `${state.settings.sidebarWidth}px` }} onWheel={onWheel}>
+      {!state.settings.topBar && (
+        <>
+          <div class="topbar">
+            <SidebarToggle />
+            <span class="grow" />
+            <SplitButton on={!!split} />
+            <NavButtons cur={cur} />
+          </div>
+          <div class="urlbar">
+            <UrlButton snap={snap} />
+            <Extensions snap={snap} />
+          </div>
+        </>
+      )}
 
       {state.favoriteIds.length > 0 && (
         <div class="favorites" {...drag('favorites', null, state.favoriteIds.length)}>
@@ -162,7 +230,13 @@ function Sidebar({ snap }: { snap: Snapshot }) {
           }}
           {...drag('pinned', null, pinned.length)}
         >
-          <span class="space-icon">{space.icon}</span>
+          <button
+            class="space-icon"
+            title="アイコンと名前を変える"
+            onClick={() => send({ type: 'openOverlay', mode: { kind: 'editSpace', spaceId: space.id } })}
+          >
+            {space.icon}
+          </button>
           <span class="label">{space.name}</span>
           <button
             class="icon small"
@@ -251,10 +325,19 @@ function Root() {
   if (!snap) return null
   const space = activeSpace(snap.state)
   document.body.style.background = space.color
-  if (snap.state.settings.sidebarHidden) {
-    return <div class="peek-edge" onMouseEnter={() => send({ type: 'toggleSidebar' })} title="サイドバーを出す" />
-  }
-  return <Sidebar snap={snap} />
+  const { topBar, sidebarHidden } = snap.state.settings
+  return (
+    <div class="window">
+      {topBar && <TopBar snap={snap} />}
+      <div class="below">
+        {sidebarHidden ? (
+          <div class="peek-edge" onMouseEnter={() => send({ type: 'toggleSidebar' })} title="サイドバーを出す" />
+        ) : (
+          <Sidebar snap={snap} />
+        )}
+      </div>
+    </div>
+  )
 }
 
 render(<Root />, document.getElementById('root')!)
