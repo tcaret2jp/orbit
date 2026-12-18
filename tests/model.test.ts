@@ -14,6 +14,8 @@ import {
   selectView,
   setFavorite,
   toggleSplit,
+  spaceOfView,
+  isWebUrl,
 } from '../src/shared/model'
 import { decideOpen, looksLikeUrl, shouldGoHome, suggest, unreadFromTitle } from '../src/shared/logic'
 
@@ -74,6 +76,37 @@ describe('temp tabs', () => {
     expect(currentView(state)).toBe(a.id)
     state = closeTab(state, a.id)
     expect(currentView(state)).toBe(app)
+  })
+})
+
+describe('review fixes', () => {
+  it('closing the last tab goes back to the app that opened it', () => {
+    let s = defaultState()
+    const fav = addApp(s, { name: 'Fav', url: 'f.com', favorite: true })
+    const b = addApp(fav.state, { name: 'B', url: 'b.com' })
+    const t = addTab(b.state, { appId: b.id, url: 'https://b.com/x' })
+    s = closeTab(t.state, t.id)
+    expect(currentView(s)).toBe(b.id)
+  })
+  it('drops split and selection that point at removed things', () => {
+    let s = defaultState()
+    const a = addApp(s, { name: 'A', url: 'a.com' })
+    const t = addTab(a.state, { appId: a.id, url: 'https://a.com/1' })
+    s = toggleSplit(t.state, a.id)
+    s = removeApp(s, a.id)
+    expect(s.splitView).toEqual({})
+    expect(s.activeView).toEqual({})
+  })
+  it('finds the space of a view', () => {
+    const sp = addSpace(defaultState(), { name: 'B' })
+    const a = addApp(sp.state, { name: 'A', url: 'a.com', spaceId: sp.id })
+    expect(spaceOfView(a.state, a.id)).toBe(sp.id)
+  })
+  it('only allows web urls', () => {
+    expect(isWebUrl(normalizeUrl('example.com'))).toBe(true)
+    expect(isWebUrl(normalizeUrl('localhost:3000'))).toBe(true)
+    expect(isWebUrl(normalizeUrl('file:///etc/passwd'))).toBe(false)
+    expect(isWebUrl(normalizeUrl('javascript:alert(1)'))).toBe(false)
   })
 })
 

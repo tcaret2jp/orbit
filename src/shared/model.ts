@@ -37,7 +37,7 @@ export function normalize(raw: unknown): State {
     tabIds: (sp.tabIds ?? []).filter((id) => tabs[id]),
   }))
   const activeSpaceId = fixed.some((sp) => sp.id === s.activeSpaceId) ? s.activeSpaceId! : fixed[0].id
-  return {
+  return dropStaleRefs({
     version: 1,
     apps,
     tabs,
@@ -47,7 +47,7 @@ export function normalize(raw: unknown): State {
     activeView: s.activeView ?? {},
     splitView: s.splitView ?? {},
     settings: { ...base.settings, ...(s.settings ?? {}) },
-  }
+  })
 }
 
 export function activeSpace(state: State): Space {
@@ -80,8 +80,18 @@ export function currentView(state: State, spaceId = state.activeSpaceId): string
 
 export function normalizeUrl(input: string): string {
   const text = input.trim()
-  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(text)) return text
+  if (/^[a-z][a-z0-9+.-]*:/i.test(text) && !/^[^:/]+:\d/.test(text)) return text
   return `https://${text}`
+}
+
+/** Only web pages may be opened in an app: no file:, javascript: or other schemes. */
+export function isWebUrl(url: string): boolean {
+  try {
+    const u = new URL(url)
+    return u.protocol === 'https:' || u.protocol === 'http:'
+  } catch {
+    return false
+  }
 }
 
 export function addApp(state: State, opts: { name: string; url: string; spaceId?: string; favorite?: boolean }): { state: State; id: string } {
@@ -112,13 +122,28 @@ export function removeApp(state: State, id: string): State {
   const apps = { ...state.apps }
   delete apps[id]
   const tabs = Object.fromEntries(Object.entries(state.tabs).filter(([, t]) => t.appId !== id))
-  return {
+  return dropStaleRefs({
     ...state,
     apps,
     tabs,
     favoriteIds: state.favoriteIds.filter((x) => x !== id),
     spaces: state.spaces.map((s) => ({ ...s, appIds: s.appIds.filter((x) => x !== id), tabIds: s.tabIds.filter((t) => tabs[t]) })),
+  })
+}
+
+/** Forget selections that point at deleted spaces, apps or tabs. */
+export function dropStaleRefs(state: State): State {
+  const ok = (spaceId: string, viewId: string | undefined) => {
+    const space = state.spaces.find((s) => s.id === spaceId)
+    return !!space && !!viewId && viewsInSpace(state, space).includes(viewId)
   }
+  const clean = (m: Record<string, string | undefined>) => Object.fromEntries(Object.entries(m).filter(([k, v]) => ok(k, v)))
+  return { ...state, activeView: clean(state.activeView), splitView: clean(state.splitView) }
+}
+
+/** The space a view belongs to: where the app is pinned or the tab lives. Favorites belong to every space. */
+export function spaceOfView(state: State, viewId: string): string | undefined {
+  return state.spaces.find((s) => s.appIds.includes(viewId) || s.tabIds.includes(viewId))?.id
 }
 
 export function setFavorite(state: State, id: string, favorite: boolean, spaceId = state.activeSpaceId): State {
@@ -179,7 +204,12 @@ export function closeTab(state: State, id: string): State {
     const i = s.tabIds.indexOf(id)
     if (i < 0) return s
     const tabIds = s.tabIds.filter((x) => x !== id)
-    if (activeView[s.id] === id) activeView[s.id] = tabIds[i] ?? tabIds[i - 1]
+    if (activeView[s.id] === id) {
+      // Like Arc: the tab below, else the one above, else the app the tab came from.
+      const opener = state.tabs[id].appId
+      const openerHere = state.favoriteIds.includes(opener) || s.appIds.includes(opener)
+      activeView[s.id] = tabIds[i] ?? tabIds[i - 1] ?? (openerHere ? opener : undefined)
+    }
     if (splitView[s.id] === id) delete splitView[s.id]
     return { ...s, tabIds }
   })
@@ -202,14 +232,15 @@ export function removeSpace(state: State, id: string): State {
   if (state.spaces.length <= 1) return state
   const space = state.spaces.find((s) => s.id === id)
   if (!space) return state
-  let next: State = { ...state, spaces: state.spaces.filter((s) => s.id !== id) }
+  let next: State = state
   for (const tabId of space.tabIds) next = closeTab(next, tabId)
+  next = { ...next, spaces: next.spaces.filter((s) => s.id !== id) }
   for (const appId of space.appIds) {
     const usedElsewhere = next.favoriteIds.includes(appId) || next.spaces.some((s) => s.appIds.includes(appId))
     if (!usedElsewhere) next = removeApp(next, appId)
   }
   if (next.activeSpaceId === id) next = { ...next, activeSpaceId: next.spaces[0].id }
-  return next
+  return dropStaleRefs(next)
 }
 
 export function selectView(state: State, viewId: string): State {

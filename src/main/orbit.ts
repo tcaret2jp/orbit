@@ -7,6 +7,7 @@ import type { OverlayMode, Rect, RuntimeState, State, ViewInfo } from '../shared
 import * as M from '../shared/model'
 import { decideOpen, shouldGoHome, suggest, unreadFromTitle } from '../shared/logic'
 import { HistoryFile, StateFile } from './files'
+import { preparePartition } from './permissions'
 
 const PAD = 8
 const PEEK_BAR = 36
@@ -76,7 +77,7 @@ export class Orbit {
       for (const id of [...this.notified.keys()]) if (this.isVisible(id)) this.notified.delete(id)
       this.scheduleRuntime()
     })
-    this.win.on('closed', () => this.flush())
+    this.win.on('closed', () => this.dispose())
     this.registerIpc()
 
     // Start every app in the background so logins stay warm and unread counts arrive.
@@ -104,6 +105,22 @@ export class Orbit {
   flush(): void {
     this.store.flush()
     this.history.flush()
+  }
+
+  private disposed = false
+
+  /** Close every page and stop listening, so nothing keeps running after the window is gone. */
+  dispose(): void {
+    if (this.disposed) return
+    this.disposed = true
+    this.flush()
+    clearTimeout(this.runtimeTimer)
+    this.closePeek()
+    for (const view of this.views.values()) if (!view.webContents.isDestroyed()) view.webContents.close()
+    this.views.clear()
+    if (!this.overlayView.webContents.isDestroyed()) this.overlayView.webContents.close()
+    for (const ch of [CH.init, CH.suggest, CH.extensions]) ipcMain.removeHandler(ch)
+    for (const ch of [CH.cmd, CH.peek, CH.notify]) ipcMain.removeAllListeners(ch)
   }
 
   // ---------- views ----------
@@ -140,6 +157,7 @@ export class Orbit {
   /** Make a page view. `webContents` is passed when a page opened it (window.open), so the opener link is kept. */
   private createPageView(viewId: string, appId: string, webContents?: WebContents): WebContentsView {
     const partition = M.partitionOf(appId)
+    this.preparePartition(appId)
     const view = webContents
       ? new WebContentsView({ webContents } as Electron.WebContentsViewConstructorOptions)
       : new WebContentsView({
@@ -201,18 +219,32 @@ export class Orbit {
       }
       if (action === 'deny') return { action: 'deny' }
       // A new tab: add it to the sidebar and keep the opener's login.
-      const select = disposition !== 'background-tab'
+      // It goes to the opener's own space; a tab opened in the background never takes over the screen.
+      const spaceId = M.spaceOfView(this.state, viewId) ?? this.state.activeSpaceId
+      const select = disposition !== 'background-tab' && spaceId === this.state.activeSpaceId
       return {
         action: 'allow',
+        outlivesOpener: true,
         createWindow: (options) => {
-          const { state, id } = M.addTab(this.state, { appId, url, select })
-          const v = this.createPageView(id, appId, (options as { webContents?: WebContents }).webContents)
+          const { state, id } = M.addTab(this.state, { appId, url, spaceId, select })
+          const given = (options as { webContents?: WebContents }).webContents
+          const v = this.createPageView(id, appId, given)
+          if (!given) void v.webContents.loadURL(url)
           this.setState(state)
           return v.webContents
         },
       }
     })
     wc.on('context-menu', (_e, params) => this.pageMenu(viewId, wc, params))
+    wc.once('destroyed', () => {
+      // The page went away on its own (window.close() or its opener closed it): drop the tab too.
+      if (this.disposed || this.views.get(viewId) !== view) return
+      this.views.delete(viewId)
+      this.info.delete(viewId)
+      this.notified.delete(viewId)
+      if (this.state.tabs[viewId]) this.setState(M.closeTab(this.state, viewId))
+      else this.scheduleRuntime()
+    })
     wc.on('focus', () => {
       if (this.focusedView !== viewId) {
         this.focusedView = viewId
@@ -300,11 +332,17 @@ export class Orbit {
     return id ? this.views.get(id)?.webContents : undefined
   }
 
+  private preparePartition(appId: string): void {
+    preparePartition(M.partitionOf(appId), () => (this.win.isDestroyed() ? undefined : this.win), () => this.state.apps[appId]?.name ?? 'アプリ')
+  }
+
   // ---------- peek ----------
 
   /** Show a link over the page without leaving it (Shift+click). It keeps the app's login. */
   openPeek(url: string, appId: string): void {
+    if (!M.isWebUrl(url)) return
     this.closePeek()
+    this.preparePartition(appId)
     const view = new WebContentsView({
       webPreferences: { partition: M.partitionOf(appId), preload: join(__dirname, '../preload/web.js'), sandbox: true, contextIsolation: true },
     })
@@ -343,6 +381,7 @@ export class Orbit {
 
   /** Add a temp tab for a URL in an app's login. */
   openTab(appId: string, url: string): void {
+    if (!M.isWebUrl(url)) return
     const { state, id } = M.addTab(this.state, { appId, url })
     this.setState(state)
     this.ensureView(id)
@@ -417,8 +456,12 @@ export class Orbit {
     // A new window (macOS reopen) replaces the old handlers.
     for (const ch of [CH.init, CH.suggest]) ipcMain.removeHandler(ch)
     ipcMain.removeAllListeners(CH.cmd)
-    ipcMain.handle(CH.init, (): InitPayload => ({ state: this.state, runtime: this.runtime(), overlay: this.overlay }))
-    ipcMain.handle(CH.suggest, (_e, query: string) => {
+    ipcMain.handle(CH.init, (e): InitPayload | undefined => {
+      if (!this.isOwnUi(e.sender)) return undefined
+      return { state: this.state, runtime: this.runtime(), overlay: this.overlay }
+    })
+    ipcMain.handle(CH.suggest, (e, query: string) => {
+      if (!this.isOwnUi(e.sender)) return []
       const current = M.currentView(this.state)
       const appId = current ? M.appIdOfView(this.state, current) : undefined
       return suggest(this.state, Object.fromEntries(this.info), this.history.forApp(appId), query, current)
@@ -430,9 +473,14 @@ export class Orbit {
       if (appId && decideOpen(String(url), 'foreground-tab') === 'tab') this.openPeek(String(url), appId)
     })
     ipcMain.on(CH.cmd, (e, cmd: Command) => {
-      if (e.sender !== this.win.webContents && e.sender !== this.overlayView.webContents) return
+      if (!this.isOwnUi(e.sender)) return
       this.run(cmd)
     })
+  }
+
+  /** Only Orbit's own sidebar and overlay may send commands or read state. */
+  isOwnUi(wc: WebContents): boolean {
+    return !this.disposed && (wc === this.win.webContents || wc === this.overlayView.webContents)
   }
 
   run(cmd: Command): void {
@@ -480,6 +528,7 @@ export class Orbit {
         this.closeOverlay()
         break
       case 'addApp': {
+        if (!M.isWebUrl(M.normalizeUrl(cmd.url))) return
         const { state, id } = M.addApp(s, { name: cmd.name, url: cmd.url, spaceId: cmd.spaceId, favorite: cmd.favorite })
         this.closeOverlay()
         this.setState(state)
@@ -487,6 +536,7 @@ export class Orbit {
         break
       }
       case 'updateApp': {
+        if (!M.isWebUrl(M.normalizeUrl(cmd.url))) return
         const before = s.apps[cmd.appId]
         this.closeOverlay()
         this.setState(M.updateApp(s, cmd.appId, { name: cmd.name, url: cmd.url }))
@@ -555,8 +605,9 @@ export class Orbit {
 
   /** Open a URL in the current view, keeping its login. */
   private navigate(input: string): void {
+    const url = M.normalizeUrl(input)
     const wc = this.currentWebContents()
-    if (wc) void wc.loadURL(M.normalizeUrl(input))
+    if (wc && M.isWebUrl(url)) void wc.loadURL(url)
   }
 
   private move(s: State, list: 'favorites' | 'pinned' | 'tabs', id: string, index: number): State {
@@ -621,8 +672,10 @@ export class Orbit {
           enabled: s.spaces.length > 1,
           click: () => {
             const before = new Set(this.views.keys())
+            const appsBefore = Object.keys(this.state.apps)
             this.setState(M.removeSpace(this.state, id))
             for (const v of before) if (!M.appIdOfView(this.state, v)) this.destroyView(v)
+            for (const a of appsBefore) if (!this.state.apps[a]) this.history.removeApp(a)
           },
         },
       )
