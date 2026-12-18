@@ -1,0 +1,21 @@
+// Preload for Orbit's own UI (sidebar and overlay). It exposes a small API and nothing else.
+import { contextBridge, ipcRenderer } from 'electron'
+import { CH, type Command, type OrbitApi } from '../shared/ipc'
+
+function listen<T>(channel: string, cb: (v: T) => void): () => void {
+  const handler = (_e: unknown, v: T) => cb(v)
+  ipcRenderer.on(channel, handler)
+  return () => ipcRenderer.removeListener(channel, handler)
+}
+
+const api: OrbitApi = {
+  init: () => ipcRenderer.invoke(CH.init),
+  send: (cmd: Command) => ipcRenderer.send(CH.cmd, cmd),
+  suggest: (query) => ipcRenderer.invoke(CH.suggest, query),
+  extensions: () => ipcRenderer.invoke(CH.extensions),
+  onState: (cb) => listen(CH.state, cb),
+  onRuntime: (cb) => listen(CH.runtime, cb),
+  onOverlay: (cb) => listen(CH.overlay, cb),
+}
+
+contextBridge.exposeInMainWorld('orbit', api)

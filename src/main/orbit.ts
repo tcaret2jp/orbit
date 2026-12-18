@@ -1,0 +1,542 @@
+// The main window: the sidebar UI, one WebContentsView per app or tab, and an overlay for dialogs.
+import { BrowserWindow, Menu, WebContents, WebContentsView, app, clipboard, ipcMain, shell } from 'electron'
+import type { MenuItemConstructorOptions } from 'electron'
+import { join } from 'node:path'
+import { CH, type Command, type InitPayload } from '../shared/ipc'
+import type { OverlayMode, RuntimeState, State, ViewInfo } from '../shared/types'
+import * as M from '../shared/model'
+import { decideOpen, shouldGoHome, suggest, unreadFromTitle } from '../shared/logic'
+import { HistoryFile, StateFile } from './files'
+
+const PAD = 8
+
+function rendererUrl(page: 'index' | 'overlay'): { url?: string; file?: string } {
+  const dev = process.env.ELECTRON_RENDERER_URL
+  if (dev) return { url: `${dev}/${page}.html` }
+  return { file: join(__dirname, `../renderer/${page}.html`) }
+}
+
+function loadPage(wc: WebContents, page: 'index' | 'overlay'): void {
+  const r = rendererUrl(page)
+  if (r.url) void wc.loadURL(r.url)
+  else void wc.loadFile(r.file!)
+}
+
+export class Orbit {
+  readonly win: BrowserWindow
+  private readonly store = new StateFile()
+  private readonly history = new HistoryFile()
+  private readonly views = new Map<string, WebContentsView>()
+  private readonly info = new Map<string, ViewInfo>()
+  private overlayView: WebContentsView
+  private overlay: OverlayMode = { kind: 'none' }
+  private runtimeTimer: NodeJS.Timeout | undefined
+  /** Called for every new page view, so features (notifications, extensions) can hook in. */
+  readonly viewHooks: ((viewId: string, view: WebContentsView, partition: string) => void)[] = []
+  readonly selectHooks: ((view: WebContentsView | undefined) => void)[] = []
+
+  constructor() {
+    const isMac = process.platform === 'darwin'
+    this.win = new BrowserWindow({
+      width: 1280,
+      height: 820,
+      minWidth: 640,
+      minHeight: 420,
+      show: false,
+      title: 'Orbit',
+      backgroundColor: M.activeSpace(this.state).color,
+      ...(isMac ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 16, y: 16 } } : {}),
+      webPreferences: { preload: join(__dirname, '../preload/sidebar.js'), sandbox: true, contextIsolation: true },
+    })
+    loadPage(this.win.webContents, 'index')
+    this.win.once('ready-to-show', () => this.win.show())
+
+    this.overlayView = new WebContentsView({
+      webPreferences: { preload: join(__dirname, '../preload/sidebar.js'), sandbox: true, contextIsolation: true, transparent: true },
+    })
+    this.overlayView.setBackgroundColor('#00000000')
+    loadPage(this.overlayView.webContents, 'overlay')
+    this.overlayView.webContents.on('before-input-event', (e, input) => {
+      if (input.type === 'keyDown' && input.key === 'Escape') {
+        e.preventDefault()
+        this.closeOverlay()
+      }
+    })
+
+    this.win.on('resize', () => this.layout())
+    this.win.on('closed', () => this.flush())
+    this.registerIpc()
+
+    // Start every app in the background so logins stay warm and unread counts arrive.
+    for (const id of Object.keys(this.state.apps)) this.ensureView(id)
+    this.show()
+  }
+
+  get state(): State {
+    return this.store.get()
+  }
+
+  /** Save and send the new state. `reshow` puts the right views back in the window. */
+  setState(next: State, reshow = true): void {
+    const spaceChanged = next.activeSpaceId !== this.state.activeSpaceId
+    this.store.set(next)
+    if (spaceChanged) this.win.setBackgroundColor(M.activeSpace(next).color)
+    this.broadcast(CH.state, next)
+    if (reshow) this.show()
+  }
+
+  flush(): void {
+    this.store.flush()
+    this.history.flush()
+  }
+
+  // ---------- views ----------
+
+  private ensureView(viewId: string): WebContentsView | undefined {
+    const existing = this.views.get(viewId)
+    if (existing) return existing
+    const appId = M.appIdOfView(this.state, viewId)
+    if (!appId) return undefined
+    const url = this.state.apps[viewId]?.url ?? this.state.tabs[viewId]?.url
+    const view = this.createPageView(viewId, appId)
+    if (url) void view.webContents.loadURL(url)
+    return view
+  }
+
+  /** Make a page view. `webContents` is passed when a page opened it (window.open), so the opener link is kept. */
+  private createPageView(viewId: string, appId: string, webContents?: WebContents): WebContentsView {
+    const partition = M.partitionOf(appId)
+    const view = webContents
+      ? new WebContentsView({ webContents } as Electron.WebContentsViewConstructorOptions)
+      : new WebContentsView({
+          webPreferences: { partition, preload: join(__dirname, '../preload/web.js'), sandbox: true, contextIsolation: true },
+        })
+    view.setBorderRadius?.(9)
+    view.setBackgroundColor('#ffffff')
+    this.views.set(viewId, view)
+    this.wireView(viewId, appId, view)
+    for (const hook of this.viewHooks) hook(viewId, view, partition)
+    return view
+  }
+
+  private wireView(viewId: string, appId: string, view: WebContentsView): void {
+    const wc = view.webContents
+    const update = (patch: Partial<ViewInfo>) => {
+      const prev = this.info.get(viewId) ?? { url: '', title: '', canGoBack: false, canGoForward: false, loading: false, unread: 0 }
+      this.info.set(viewId, {
+        ...prev,
+        ...patch,
+        canGoBack: wc.navigationHistory.canGoBack(),
+        canGoForward: wc.navigationHistory.canGoForward(),
+      })
+      this.scheduleRuntime()
+    }
+    const navigated = () => {
+      const url = wc.getURL()
+      update({ url })
+      this.history.add(appId, url, wc.getTitle())
+      if (this.state.tabs[viewId]) this.store.set(M.updateTab(this.state, viewId, { url }))
+    }
+    wc.on('did-navigate', navigated)
+    wc.on('did-navigate-in-page', (_e, _url, isMainFrame) => isMainFrame && navigated())
+    wc.on('did-start-loading', () => update({ loading: true }))
+    wc.on('did-stop-loading', () => update({ loading: false }))
+    wc.on('page-title-updated', (_e, title) => {
+      update({ title, unread: unreadFromTitle(title) })
+      this.history.setTitle(appId, wc.getURL(), title)
+      if (this.state.tabs[viewId]) this.setState(M.updateTab(this.state, viewId, { title }), false)
+    })
+    wc.on('page-favicon-updated', (_e, favicons) => {
+      const favicon = favicons[0]
+      if (!favicon) return
+      update({ favicon })
+      if (this.state.apps[viewId] && this.state.apps[viewId].favicon !== favicon) {
+        this.setState(M.updateApp(this.state, viewId, { favicon }), false)
+      } else if (this.state.tabs[viewId]) {
+        this.setState(M.updateTab(this.state, viewId, { favicon }), false)
+      }
+    })
+    wc.setWindowOpenHandler(({ url, disposition }) => {
+      const action = decideOpen(url, disposition)
+      if (action === 'external') {
+        void shell.openExternal(url)
+        return { action: 'deny' }
+      }
+      if (action === 'popup') {
+        return { action: 'allow', overrideBrowserWindowOptions: { width: 520, height: 680, autoHideMenuBar: true } }
+      }
+      if (action === 'deny') return { action: 'deny' }
+      // A new tab: add it to the sidebar and keep the opener's login.
+      const select = disposition !== 'background-tab'
+      return {
+        action: 'allow',
+        createWindow: (options) => {
+          const { state, id } = M.addTab(this.state, { appId, url, select })
+          const v = this.createPageView(id, appId, (options as { webContents?: WebContents }).webContents)
+          this.setState(state)
+          return v.webContents
+        },
+      }
+    })
+    wc.on('context-menu', (_e, params) => this.pageMenu(viewId, wc, params))
+    wc.on('render-process-gone', () => update({ loading: false }))
+  }
+
+  private destroyView(viewId: string): void {
+    const view = this.views.get(viewId)
+    if (!view) return
+    this.win.contentView.removeChildView(view)
+    this.views.delete(viewId)
+    this.info.delete(viewId)
+    if (!view.webContents.isDestroyed()) view.webContents.close()
+    this.scheduleRuntime()
+  }
+
+  /** Put the right views in the window. */
+  show(): void {
+    const current = M.currentView(this.state)
+    const split = this.state.splitView[this.state.activeSpaceId]
+    const visible = [current, split && split !== current ? split : undefined].filter((x): x is string => !!x)
+    for (const [id, view] of this.views) if (!visible.includes(id)) this.win.contentView.removeChildView(view)
+    for (const id of visible) {
+      const view = this.ensureView(id)
+      if (view) this.win.contentView.addChildView(view)
+    }
+    if (this.overlay.kind !== 'none') this.win.contentView.addChildView(this.overlayView)
+    this.layout()
+    const active = current ? this.views.get(current) : undefined
+    for (const hook of this.selectHooks) hook(active)
+    if (this.overlay.kind === 'none' && active && this.win.isFocused()) active.webContents.focus()
+    this.scheduleRuntime()
+  }
+
+  contentRect(): { x: number; y: number; width: number; height: number } {
+    const [w, h] = this.win.getContentSize()
+    const s = this.state.settings
+    const left = s.sidebarHidden ? PAD : s.sidebarWidth
+    return { x: left, y: PAD, width: Math.max(100, w - left - PAD), height: Math.max(100, h - PAD * 2) }
+  }
+
+  layout(): void {
+    const r = this.contentRect()
+    const current = M.currentView(this.state)
+    const split = this.state.splitView[this.state.activeSpaceId]
+    const a = current ? this.views.get(current) : undefined
+    const b = split && split !== current ? this.views.get(split) : undefined
+    if (a && b) {
+      const half = Math.floor((r.width - PAD) / 2)
+      a.setBounds({ ...r, width: half })
+      b.setBounds({ ...r, x: r.x + half + PAD, width: r.width - half - PAD })
+    } else if (a) {
+      a.setBounds(r)
+    }
+    const [w, h] = this.win.getContentSize()
+    this.overlayView.setBounds({ x: 0, y: 0, width: w, height: h })
+  }
+
+  currentWebContents(): WebContents | undefined {
+    const id = M.currentView(this.state)
+    return id ? this.views.get(id)?.webContents : undefined
+  }
+
+  // ---------- overlay ----------
+
+  openOverlay(mode: OverlayMode): void {
+    this.overlay = mode
+    this.broadcast(CH.overlay, mode)
+    this.win.contentView.addChildView(this.overlayView)
+    this.layout()
+    this.overlayView.webContents.focus()
+  }
+
+  closeOverlay(): void {
+    if (this.overlay.kind === 'none') return
+    this.overlay = { kind: 'none' }
+    this.broadcast(CH.overlay, this.overlay)
+    this.win.contentView.removeChildView(this.overlayView)
+    this.currentWebContents()?.focus()
+  }
+
+  // ---------- runtime info to the UI ----------
+
+  runtime(): RuntimeState {
+    const current = M.currentView(this.state)
+    const appId = current ? M.appIdOfView(this.state, current) : undefined
+    const wc = this.currentWebContents()
+    return {
+      views: Object.fromEntries(this.info),
+      activePartition: appId ? M.partitionOf(appId) : undefined,
+      activeWebContentsId: wc?.id,
+      platform: process.platform,
+    }
+  }
+
+  private scheduleRuntime(): void {
+    if (this.runtimeTimer) return
+    this.runtimeTimer = setTimeout(() => {
+      this.runtimeTimer = undefined
+      this.broadcast(CH.runtime, this.runtime())
+      this.updateBadge()
+    }, 60)
+  }
+
+  /** Total unread across apps that are not muted. Notifications may extend this. */
+  unreadTotal(): number {
+    let n = 0
+    for (const [id, info] of this.info) {
+      const app = this.state.apps[id]
+      if (app && !app.muted) n += info.unread
+    }
+    return n
+  }
+
+  private updateBadge(): void {
+    if (process.platform === 'darwin') app.dock?.setBadge(this.unreadTotal() > 0 ? String(this.unreadTotal()) : '')
+  }
+
+  private broadcast(channel: string, payload: unknown): void {
+    for (const wc of [this.win.webContents, this.overlayView.webContents]) if (!wc.isDestroyed()) wc.send(channel, payload)
+  }
+
+  // ---------- commands ----------
+
+  private registerIpc(): void {
+    // A new window (macOS reopen) replaces the old handlers.
+    for (const ch of [CH.init, CH.suggest]) ipcMain.removeHandler(ch)
+    ipcMain.removeAllListeners(CH.cmd)
+    ipcMain.handle(CH.init, (): InitPayload => ({ state: this.state, runtime: this.runtime(), overlay: this.overlay }))
+    ipcMain.handle(CH.suggest, (_e, query: string) => {
+      const current = M.currentView(this.state)
+      const appId = current ? M.appIdOfView(this.state, current) : undefined
+      return suggest(this.state, Object.fromEntries(this.info), this.history.forApp(appId), query, current)
+    })
+    ipcMain.on(CH.cmd, (e, cmd: Command) => {
+      if (e.sender !== this.win.webContents && e.sender !== this.overlayView.webContents) return
+      this.run(cmd)
+    })
+  }
+
+  run(cmd: Command): void {
+    const s = this.state
+    switch (cmd.type) {
+      case 'selectView': {
+        const current = M.currentView(s)
+        const app = s.apps[cmd.viewId]
+        // Clicking the app you are on takes it back home once you have left its site (Arc does this).
+        if (current === cmd.viewId && app && shouldGoHome(app.url, this.info.get(cmd.viewId)?.url)) {
+          void this.views.get(cmd.viewId)?.webContents.loadURL(app.url)
+        }
+        this.setState(M.selectView(s, cmd.viewId))
+        break
+      }
+      case 'selectSpace':
+        this.setState(M.selectSpace(s, cmd.spaceId))
+        break
+      case 'shiftSpace': {
+        const i = s.spaces.findIndex((x) => x.id === s.activeSpaceId)
+        const next = s.spaces[(i + cmd.delta + s.spaces.length) % s.spaces.length]
+        this.setState(M.selectSpace(s, next.id))
+        break
+      }
+      case 'closeTab':
+        this.setState(M.closeTab(s, cmd.tabId))
+        this.destroyView(cmd.tabId)
+        break
+      case 'back':
+        this.currentWebContents()?.navigationHistory.goBack()
+        break
+      case 'forward':
+        this.currentWebContents()?.navigationHistory.goForward()
+        break
+      case 'reload':
+        this.currentWebContents()?.reload()
+        break
+      case 'toggleSidebar':
+        this.setState({ ...s, settings: { ...s.settings, sidebarHidden: !s.settings.sidebarHidden } })
+        break
+      case 'openOverlay':
+        this.openOverlay(cmd.mode)
+        break
+      case 'closeOverlay':
+        this.closeOverlay()
+        break
+      case 'addApp': {
+        const { state, id } = M.addApp(s, { name: cmd.name, url: cmd.url, spaceId: cmd.spaceId, favorite: cmd.favorite })
+        this.closeOverlay()
+        this.setState(state)
+        this.ensureView(id)
+        break
+      }
+      case 'updateApp': {
+        const before = s.apps[cmd.appId]
+        this.closeOverlay()
+        this.setState(M.updateApp(s, cmd.appId, { name: cmd.name, url: cmd.url }))
+        if (before && before.url !== this.state.apps[cmd.appId]?.url) void this.views.get(cmd.appId)?.webContents.loadURL(this.state.apps[cmd.appId].url)
+        break
+      }
+      case 'addSpace':
+        this.closeOverlay()
+        this.setState(M.addSpace(s, { name: cmd.name, icon: cmd.icon, color: cmd.color }).state)
+        break
+      case 'updateSpace':
+        this.closeOverlay()
+        this.setState(M.updateSpace(s, cmd.spaceId, { name: cmd.name, icon: cmd.icon, color: cmd.color }))
+        this.win.setBackgroundColor(M.activeSpace(this.state).color)
+        break
+      case 'move':
+        this.setState(this.move(s, cmd.list, cmd.id, cmd.index))
+        break
+      case 'setFavorite':
+        this.setState(M.setFavorite(s, cmd.appId, cmd.favorite))
+        break
+      case 'pick': {
+        const p = cmd.suggestion
+        this.closeOverlay()
+        if (p.kind === 'app' || p.kind === 'tab') this.goToView(p.target)
+        else this.navigate(p.target)
+        break
+      }
+      case 'navigate':
+        this.closeOverlay()
+        this.navigate(cmd.url)
+        break
+      case 'settings':
+        this.setState({ ...s, settings: { ...s.settings, ...cmd.patch } })
+        break
+      case 'contextMenu':
+        this.sidebarMenu(cmd.target, cmd.id)
+        break
+      default:
+        this.extraCommands(cmd)
+    }
+  }
+
+  /** Commands handled by optional features (peek, split, extensions). */
+  extraCommands: (cmd: Command) => void = () => {}
+
+  /** Switch to a view, changing space if it lives in another one. */
+  goToView(viewId: string): void {
+    let s = this.state
+    if (!M.viewsInSpace(s, M.activeSpace(s)).includes(viewId)) {
+      const home = s.spaces.find((sp) => sp.appIds.includes(viewId) || sp.tabIds.includes(viewId))
+      if (home) s = M.selectSpace(s, home.id)
+    }
+    this.setState(M.selectView(s, viewId))
+  }
+
+  /** Open a URL in the current view, keeping its login. */
+  private navigate(input: string): void {
+    const wc = this.currentWebContents()
+    if (wc) void wc.loadURL(M.normalizeUrl(input))
+  }
+
+  private move(s: State, list: 'favorites' | 'pinned' | 'tabs', id: string, index: number): State {
+    const space = M.activeSpace(s)
+    if (list === 'favorites') {
+      const withFav = M.setFavorite(s, id, true)
+      return { ...withFav, favoriteIds: M.moveInList(withFav.favoriteIds, id, index) }
+    }
+    if (list === 'pinned') {
+      const unfav = s.favoriteIds.includes(id) ? M.setFavorite(s, id, false, space.id) : s
+      const sp = M.activeSpace(unfav)
+      const appIds = sp.appIds.includes(id) ? sp.appIds : [...sp.appIds, id]
+      return { ...unfav, spaces: unfav.spaces.map((x) => (x.id === sp.id ? { ...x, appIds: M.moveInList(appIds, id, index) } : x)) }
+    }
+    return { ...s, spaces: s.spaces.map((x) => (x.id === space.id ? { ...x, tabIds: M.moveInList(x.tabIds, id, index) } : x)) }
+  }
+
+  // ---------- menus ----------
+
+  private sidebarMenu(target: 'app' | 'tab' | 'space', id: string): void {
+    const s = this.state
+    const items: MenuItemConstructorOptions[] = []
+    if (target === 'app' && s.apps[id]) {
+      const app = s.apps[id]
+      const fav = s.favoriteIds.includes(id)
+      items.push(
+        { label: 'ホームに戻る', click: () => void this.ensureView(id)?.webContents.loadURL(app.url) },
+        { label: 'アプリを編集…', click: () => this.openOverlay({ kind: 'editApp', appId: id }) },
+        { label: fav ? 'お気に入りから外す' : 'お気に入りにする', click: () => this.run({ type: 'setFavorite', appId: id, favorite: !fav }) },
+        { label: '通知をミュート', type: 'checkbox', checked: !!app.muted, click: () => this.setState(M.updateApp(this.state, id, { muted: !app.muted })) },
+        { label: 'URL をコピー', click: () => clipboard.writeText(this.info.get(id)?.url ?? app.url) },
+        { type: 'separator' },
+        {
+          label: 'アプリを削除',
+          click: () => {
+            const closing = Object.values(this.state.tabs).filter((t) => t.appId === id).map((t) => t.id)
+            this.setState(M.removeApp(this.state, id))
+            for (const v of [id, ...closing]) this.destroyView(v)
+            this.history.removeApp(id)
+          },
+        },
+      )
+    } else if (target === 'tab' && s.tabs[id]) {
+      const tab = s.tabs[id]
+      items.push(
+        { label: `${s.apps[tab.appId]?.name ?? ''} のログインで開いています`, enabled: false },
+        { label: 'URL をコピー', click: () => clipboard.writeText(this.info.get(id)?.url ?? tab.url) },
+        { label: 'Split View で開く', click: () => this.setState({ ...this.state, splitView: { ...this.state.splitView, [this.state.activeSpaceId]: id } }) },
+        { type: 'separator' },
+        { label: 'タブを閉じる', click: () => this.run({ type: 'closeTab', tabId: id }) },
+      )
+    } else if (target === 'space') {
+      const space = s.spaces.find((x) => x.id === id)
+      if (!space) return
+      items.push(
+        { label: 'アプリを追加…', click: () => this.openOverlay({ kind: 'addApp', spaceId: id, favorite: false }) },
+        { label: 'スペースを編集…', click: () => this.openOverlay({ kind: 'editSpace', spaceId: id }) },
+        { label: 'スペースを追加…', click: () => this.openOverlay({ kind: 'addSpace' }) },
+        { type: 'separator' },
+        {
+          label: 'スペースを削除',
+          enabled: s.spaces.length > 1,
+          click: () => {
+            const before = new Set(this.views.keys())
+            this.setState(M.removeSpace(this.state, id))
+            for (const v of before) if (!M.appIdOfView(this.state, v)) this.destroyView(v)
+          },
+        },
+      )
+    }
+    if (items.length) Menu.buildFromTemplate(items).popup({ window: this.win })
+  }
+
+  /** Extra right-click items from features such as extensions. */
+  pageMenuExtras: ((wc: WebContents, params: Electron.ContextMenuParams) => MenuItemConstructorOptions[])[] = []
+
+  private pageMenu(viewId: string, wc: WebContents, params: Electron.ContextMenuParams): void {
+    const items: MenuItemConstructorOptions[] = []
+    const appId = M.appIdOfView(this.state, viewId)
+    if (params.linkURL) {
+      items.push(
+        {
+          label: '新しいタブで開く',
+          click: () => {
+            if (!appId) return
+            const { state, id } = M.addTab(this.state, { appId, url: params.linkURL })
+            this.setState(state)
+            this.ensureView(id)
+          },
+        },
+        { label: 'リンクをコピー', click: () => clipboard.writeText(params.linkURL) },
+        { type: 'separator' },
+      )
+    }
+    if (params.isEditable) {
+      items.push({ role: 'cut', label: '切り取り' }, { role: 'copy', label: 'コピー' }, { role: 'paste', label: '貼り付け' }, { type: 'separator' })
+    } else if (params.selectionText) {
+      items.push({ role: 'copy', label: 'コピー' }, { type: 'separator' })
+    }
+    items.push(
+      { label: '戻る', enabled: wc.navigationHistory.canGoBack(), click: () => wc.navigationHistory.goBack() },
+      { label: '進む', enabled: wc.navigationHistory.canGoForward(), click: () => wc.navigationHistory.goForward() },
+      { label: '再読み込み', click: () => wc.reload() },
+    )
+    for (const extra of this.pageMenuExtras) {
+      const more = extra(wc, params)
+      if (more.length) items.push({ type: 'separator' }, ...more)
+    }
+    items.push({ type: 'separator' }, { label: '検証', click: () => wc.inspectElement(params.x, params.y) })
+    Menu.buildFromTemplate(items).popup({ window: this.win })
+  }
+}
