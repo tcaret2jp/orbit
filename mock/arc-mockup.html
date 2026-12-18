@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>Orbit mockup</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@latest/dist/tabler-icons.min.css">
+<style>
+:root{--surface-2:#fff;--bg-neutral:#eee;--text-primary:#1a1a1a;--text-secondary:#666;--border:rgba(0,0,0,.1);--bg-accent:#e6f1fb;--text-accent:#185fa5}
+body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;background:#e9a15b;padding:40px;margin:0}
+.win{border-radius:12px;overflow:hidden;display:flex;height:560px;max-width:1000px;font-size:13px;transition:background .25s;box-shadow:0 20px 50px rgba(0,0,0,.25)}
+.sb{width:230px;padding:10px 8px 8px;display:flex;flex-direction:column;gap:8px;color:#1f2a30}
+.top{display:flex;align-items:center;gap:6px;padding:0 4px;opacity:.75}.top span{width:11px;height:11px;border-radius:50%;background:rgba(0,0,0,.2)}
+.top i{font-size:15px}
+.url{background:rgba(255,255,255,.35);border-radius:8px;padding:7px 10px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fav{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.fv{position:relative;height:40px;background:rgba(255,255,255,.35);border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:18px;cursor:pointer}
+.fv.on{background:rgba(255,255,255,.85)}
+.bd{position:absolute;top:4px;right:6px;width:7px;height:7px;border-radius:50%;background:#E24B4A}
+.sp{display:flex;align-items:center;gap:8px;padding:6px 8px 2px;opacity:.6}
+.row{display:flex;align-items:center;gap:8px;padding:7px 8px;border-radius:8px;cursor:pointer;white-space:nowrap;overflow:hidden}
+.row span{overflow:hidden;text-overflow:ellipsis}
+.row.on{background:rgba(255,255,255,.85)}
+.row .dot{width:6px;height:6px;border-radius:50%;background:#E24B4A;margin-left:auto;flex:none}
+.hr{height:1px;background:rgba(0,0,0,.12);margin:4px 8px}
+.bottom{margin-top:auto;display:flex;justify-content:space-between;align-items:center;padding:0 6px}
+.bottom button{border:none;background:none;padding:2px;font-size:16px;color:inherit;opacity:.45;cursor:pointer}.bottom button.on{opacity:1}
+.main{flex:1;padding:8px 8px 8px 0;display:flex;gap:8px;position:relative}
+.page{flex:1;border-radius:9px;overflow:hidden;background:var(--surface-2);position:relative;padding:22px;color:var(--text-primary)}
+.ph{height:10px;border-radius:5px;background:var(--bg-neutral);margin:10px 0}
+.ov{position:absolute;inset:0;background:rgba(0,0,0,.28);display:flex;align-items:flex-start;justify-content:center;padding-top:60px}
+.cmd{width:420px;background:var(--surface-2);border-radius:12px;padding:8px;color:var(--text-primary)}
+.cmd input{width:100%;box-sizing:border-box;margin-bottom:6px;padding:8px;border:1px solid var(--border);border-radius:8px}
+.it{display:flex;gap:8px;align-items:center;padding:7px 8px;border-radius:7px}.it.on{background:var(--bg-accent);color:var(--text-accent)}
+.it small{margin-left:auto;color:var(--text-secondary);font-size:11px}
+.peek{width:80%;height:76%;background:var(--surface-2);border-radius:12px;padding:12px;color:var(--text-primary)}
+.ctl{display:flex;gap:8px;flex-wrap:wrap;margin-top:16px}
+</style>
+</head>
+<body>
+<!-- Visual reference for Orbit. Layout follows Arc; there is no "New Tab" row. -->
+<div class="win" id="win">
+  <div class="sb" id="sb">
+    <div class="top"><span></span><span></span><span></span><i class="ti ti-layout-sidebar" style="margin-left:6px"></i><i class="ti ti-arrow-left" style="margin-left:auto"></i><i class="ti ti-arrow-right"></i><i class="ti ti-refresh"></i></div>
+    <div class="url" id="url"></div>
+    <div class="fav" id="fav"></div>
+    <div class="sp" id="spn"></div>
+    <div id="pins"></div>
+    <div class="hr"></div>
+    <div id="tabs"></div>
+    <div class="bottom" id="bottom"></div>
+  </div>
+  <div class="main" id="main"></div>
+</div>
+<div class="ctl">
+  <button id="bLink">リンクを ⌘クリック（新規タブ）</button>
+  <button id="bCmd">コマンドバー (⌘O)</button>
+  <button id="bPeek">Peek</button>
+  <button id="bSplit">Split View</button>
+</div>
+<script>
+const FAV=[["ti-mail","Gmail",1],["ti-brand-slack","Slack",1],["ti-calendar","Calendar",0]];
+const S=[{n:"Work",i:"ti-asterisk",bg:"#B8CCD0",pins:[["ti-message-chatbot","Intercom",0],["ti-brand-figma","Figma",1]],tabs:[["ti-world","Arc from The Browser Company","arc.net"],["ti-folder","Team Directory","notion.so"],["ti-brand-github","GitHub","github.com"]]},
+ {n:"SNS",i:"ti-mood-smile",bg:"#C9C3EE",pins:[["ti-brand-x","X @main",1],["ti-brand-x","X @sub",0],["ti-brand-threads","Threads",0]],tabs:[["ti-brand-youtube","YouTube","youtube.com"]]},
+ {n:"大学",i:"ti-school",bg:"#F3C9B6",pins:[["ti-school","myFIT",1],["ti-brand-teams","Teams",0]],tabs:[["ti-file-text","統計学 第10回 演習","drive.google.com"]]},
+ {n:"Personal",i:"ti-home",bg:"#BFE0C8",pins:[["ti-brand-spotify","Spotify",0]],tabs:[]}];
+let s=0,sel={k:"t",i:0},cmd=false,peek=false,split=false,n=0;
+const $=id=>document.getElementById(id);
+function cur(){const x=S[s];if(sel.k==="f")return[FAV[sel.i][1],FAV[sel.i][1].toLowerCase()+".com"];if(sel.k==="p")return[x.pins[sel.i][1],x.pins[sel.i][1].toLowerCase().replace(/[^a-z]/g,"")+".com"];const t=x.tabs[sel.i]||x.pins[0];return[t[1],t[2]||""]}
+function body(t,sm){return `<div style="font-weight:500;font-size:16px">${t}</div><div class="ph" style="width:55%"></div><div class="ph"></div><div class="ph" style="width:80%"></div>${sm?"":'<div class="ph" style="width:65%"></div><div class="ph" style="width:90%"></div><div class="ph" style="width:40%"></div>'}`}
+function render(){const x=S[s],c=cur();$("win").style.background=x.bg;
+ $("url").textContent=c[1];
+ $("fav").innerHTML=FAV.map((f,i)=>`<div class="fv ${sel.k==="f"&&sel.i===i?"on":""}" data-f="${i}" title="${f[1]}"><i class="ti ${f[0]}"></i>${f[2]?'<span class="bd"></span>':""}</div>`).join("");
+ $("spn").innerHTML=`<i class="ti ${x.i}"></i>${x.n}`;
+ $("pins").innerHTML=x.pins.map((p,i)=>`<div class="row ${sel.k==="p"&&sel.i===i?"on":""}" data-p="${i}"><i class="ti ${p[0]}"></i><span>${p[1]}</span>${p[2]?'<i class="dot"></i>':""}</div>`).join("");
+ $("tabs").innerHTML=x.tabs.map((t,i)=>`<div class="row ${sel.k==="t"&&sel.i===i?"on":""}" data-t="${i}"><i class="ti ${t[0]}"></i><span>${t[1]}</span></div>`).join("");
+ $("bottom").innerHTML=S.map((y,i)=>`<button class="${i===s?"on":""}" data-s="${i}" title="${y.n}"><i class="ti ${y.i}"></i></button>`).join("")+'<button title="スペースを追加"><i class="ti ti-plus"></i></button>';
+ let m=`<div class="page">${body(c[0])}`;
+ if(peek)m+=`<div class="ov"><div class="peek"><div style="display:flex;justify-content:space-between;margin-bottom:6px;color:var(--text-secondary)"><span>Peek</span><span><i class="ti ti-arrows-maximize"></i> タブにする　<i class="ti ti-x"></i></span></div>${body("リンク先のページ",1)}</div></div>`;
+ if(cmd)m+=`<div class="ov"><div class="cmd"><input placeholder="アプリ・タブ・履歴を検索">${[["ti-arrow-right",FAV[0][1]+" に切り替え","アプリ"],["ti-arrow-right",(x.tabs[0]||x.pins[0])[1],"タブ"],["ti-history","github.com/pulls","履歴"]].map((y,i)=>`<div class="it ${i?"":"on"}"><i class="ti ${y[0]}"></i>${y[1]}<small>${y[2]}</small></div>`).join("")}</div></div>`;
+ m+="</div>";if(split)m+=`<div class="page">${body(x.pins[0][1])}</div>`;
+ $("main").innerHTML=m;}
+$("sb").addEventListener("click",e=>{const f=e.target.closest("[data-f]"),p=e.target.closest("[data-p]"),t=e.target.closest("[data-t]"),b=e.target.closest("[data-s]");
+ if(f)sel={k:"f",i:+f.dataset.f};else if(p)sel={k:"p",i:+p.dataset.p};else if(t)sel={k:"t",i:+t.dataset.t};else if(b){s=+b.dataset.s;sel=S[s].tabs.length?{k:"t",i:0}:{k:"p",i:0}}else if(e.target.closest("#url"))cmd=true;render()});
+$("bLink").onclick=()=>{const x=S[s];x.tabs.unshift(["ti-world","リンク先ページ "+(++n),"example.com"]);sel={k:"t",i:0};render()};
+$("bCmd").onclick=()=>{cmd=!cmd;if(cmd)peek=false;render()};$("bPeek").onclick=()=>{peek=!peek;if(peek)cmd=false;render()};$("bSplit").onclick=()=>{split=!split;render()};
+render();
+</script>
+</body>
+</html>
