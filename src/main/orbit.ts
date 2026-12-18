@@ -3,12 +3,13 @@ import { BrowserWindow, Menu, WebContents, WebContentsView, app, clipboard, ipcM
 import type { MenuItemConstructorOptions } from 'electron'
 import { join } from 'node:path'
 import { CH, type Command, type InitPayload } from '../shared/ipc'
-import type { OverlayMode, RuntimeState, State, ViewInfo } from '../shared/types'
+import type { OverlayMode, Rect, RuntimeState, State, ViewInfo } from '../shared/types'
 import * as M from '../shared/model'
 import { decideOpen, shouldGoHome, suggest, unreadFromTitle } from '../shared/logic'
 import { HistoryFile, StateFile } from './files'
 
 const PAD = 8
+const PEEK_BAR = 36
 
 function rendererUrl(page: 'index' | 'overlay'): { url?: string; file?: string } {
   const dev = process.env.ELECTRON_RENDERER_URL
@@ -32,6 +33,11 @@ export class Orbit {
   private readonly notified = new Map<string, number>()
   private overlayView: WebContentsView
   private overlay: OverlayMode = { kind: 'none' }
+  /** The pane with keyboard focus when Split View is on. */
+  private focusedView: string | undefined
+  /** The view shown before the current one, per space; Split View opens it in the other pane. */
+  private previousView = new Map<string, string>()
+  private peek: { view: WebContentsView; appId: string } | undefined
   private runtimeTimer: NodeJS.Timeout | undefined
   /** Called for every new page view, so features (notifications, extensions) can hook in. */
   readonly viewHooks: ((viewId: string, view: WebContentsView, partition: string) => void)[] = []
@@ -85,6 +91,10 @@ export class Orbit {
   /** Save and send the new state. `reshow` puts the right views back in the window. */
   setState(next: State, reshow = true): void {
     const spaceChanged = next.activeSpaceId !== this.state.activeSpaceId
+    const before = M.currentView(this.state)
+    const after = M.currentView(next)
+    if (!spaceChanged && before && after && before !== after) this.previousView.set(next.activeSpaceId, before)
+    if (after !== before) this.focusedView = after
     this.store.set(next)
     if (spaceChanged) this.win.setBackgroundColor(M.activeSpace(next).color)
     this.broadcast(CH.state, next)
@@ -203,6 +213,12 @@ export class Orbit {
       }
     })
     wc.on('context-menu', (_e, params) => this.pageMenu(viewId, wc, params))
+    wc.on('focus', () => {
+      if (this.focusedView !== viewId) {
+        this.focusedView = viewId
+        this.scheduleRuntime()
+      }
+    })
     wc.on('render-process-gone', () => update({ loading: false }))
   }
 
@@ -228,6 +244,7 @@ export class Orbit {
       if (view) this.win.contentView.addChildView(view)
     }
     if (this.overlay.kind !== 'none') this.win.contentView.addChildView(this.overlayView)
+    if (this.peek) this.win.contentView.addChildView(this.peek.view)
     this.layout()
     const active = current ? this.views.get(current) : undefined
     for (const id of visible) this.notified.delete(id)
@@ -258,25 +275,94 @@ export class Orbit {
     }
     const [w, h] = this.win.getContentSize()
     this.overlayView.setBounds({ x: 0, y: 0, width: w, height: h })
+    if (this.peek && this.overlay.kind === 'peek') {
+      const f = this.peekRect()
+      this.peek.view.setBounds({ x: f.x, y: f.y + PEEK_BAR, width: f.width, height: f.height - PEEK_BAR })
+    }
+  }
+
+  /** The Peek card: centred over the pages, a little smaller than them. */
+  private peekRect(): Rect {
+    const r = this.contentRect()
+    const width = Math.round(Math.min(r.width - 48, Math.max(r.width * 0.78, 480)))
+    const height = Math.round(r.height - 56)
+    return { x: Math.round(r.x + (r.width - width) / 2), y: r.y + 28, width, height }
+  }
+
+  /** The view that back, reload and the URL field act on: the focused pane in Split View. */
+  activeViewId(): string | undefined {
+    if (this.focusedView && this.isVisible(this.focusedView) && this.views.has(this.focusedView)) return this.focusedView
+    return M.currentView(this.state)
   }
 
   currentWebContents(): WebContents | undefined {
-    const id = M.currentView(this.state)
+    const id = this.activeViewId()
     return id ? this.views.get(id)?.webContents : undefined
+  }
+
+  // ---------- peek ----------
+
+  /** Show a link over the page without leaving it (Shift+click). It keeps the app's login. */
+  openPeek(url: string, appId: string): void {
+    this.closePeek()
+    const view = new WebContentsView({
+      webPreferences: { partition: M.partitionOf(appId), preload: join(__dirname, '../preload/web.js'), sandbox: true, contextIsolation: true },
+    })
+    view.setBorderRadius?.(10)
+    view.setBackgroundColor('#ffffff')
+    const wc = view.webContents
+    wc.on('before-input-event', (e, input) => {
+      if (input.type === 'keyDown' && input.key === 'Escape') {
+        e.preventDefault()
+        this.closeOverlay()
+      }
+    })
+    wc.on('page-title-updated', (_e, title) => {
+      if (this.overlay.kind === 'peek') this.openOverlay({ ...this.overlay, title, url: wc.getURL() }, false)
+    })
+    wc.setWindowOpenHandler(({ url: next }) => {
+      // Links from a peek open as a tab in the sidebar.
+      if (decideOpen(next, 'foreground-tab') === 'tab') this.openTab(appId, next)
+      return { action: 'deny' }
+    })
+    this.peek = { view, appId }
+    void wc.loadURL(url)
+    this.openOverlay({ kind: 'peek', url, rect: this.peekRect() }, false)
+    this.win.contentView.addChildView(view)
+    this.layout()
+    wc.focus()
+  }
+
+  private closePeek(): void {
+    if (!this.peek) return
+    const { view } = this.peek
+    this.peek = undefined
+    this.win.contentView.removeChildView(view)
+    if (!view.webContents.isDestroyed()) view.webContents.close()
+  }
+
+  /** Add a temp tab for a URL in an app's login. */
+  openTab(appId: string, url: string): void {
+    const { state, id } = M.addTab(this.state, { appId, url })
+    this.setState(state)
+    this.ensureView(id)
   }
 
   // ---------- overlay ----------
 
-  openOverlay(mode: OverlayMode): void {
+  openOverlay(mode: OverlayMode, focus = true): void {
+    if (this.overlay.kind === 'peek' && mode.kind !== 'peek') this.closePeek()
     this.overlay = mode
     this.broadcast(CH.overlay, mode)
     this.win.contentView.addChildView(this.overlayView)
+    if (this.peek) this.win.contentView.addChildView(this.peek.view)
     this.layout()
-    this.overlayView.webContents.focus()
+    if (focus) this.overlayView.webContents.focus()
   }
 
   closeOverlay(): void {
     if (this.overlay.kind === 'none') return
+    if (this.overlay.kind === 'peek') this.closePeek()
     this.overlay = { kind: 'none' }
     this.broadcast(CH.overlay, this.overlay)
     this.win.contentView.removeChildView(this.overlayView)
@@ -286,13 +372,14 @@ export class Orbit {
   // ---------- runtime info to the UI ----------
 
   runtime(): RuntimeState {
-    const current = M.currentView(this.state)
+    const current = this.activeViewId()
     const appId = current ? M.appIdOfView(this.state, current) : undefined
     const wc = this.currentWebContents()
     return {
       views: Object.fromEntries([...this.info].map(([id, v]) => [id, { ...v, unread: this.unreadOf(id) }])),
       activePartition: appId ? M.partitionOf(appId) : undefined,
       activeWebContentsId: wc?.id,
+      focusedViewId: current,
       platform: process.platform,
     }
   }
@@ -335,6 +422,12 @@ export class Orbit {
       const current = M.currentView(this.state)
       const appId = current ? M.appIdOfView(this.state, current) : undefined
       return suggest(this.state, Object.fromEntries(this.info), this.history.forApp(appId), query, current)
+    })
+    ipcMain.removeAllListeners(CH.peek)
+    ipcMain.on(CH.peek, (e, url: string) => {
+      const viewId = this.viewIdOf(e.sender)
+      const appId = viewId ? M.appIdOfView(this.state, viewId) : undefined
+      if (appId && decideOpen(String(url), 'foreground-tab') === 'tab') this.openPeek(String(url), appId)
     })
     ipcMain.on(CH.cmd, (e, cmd: Command) => {
       if (e.sender !== this.win.webContents && e.sender !== this.overlayView.webContents) return
@@ -438,7 +531,17 @@ export class Orbit {
   }
 
   /** Commands handled by optional features (peek, split, extensions). */
-  extraCommands: (cmd: Command) => void = () => {}
+  extraCommands: (cmd: Command) => void = (cmd) => {
+    if (cmd.type === 'toggleSplit') {
+      this.setState(M.toggleSplit(this.state, this.previousView.get(this.state.activeSpaceId)))
+    } else if (cmd.type === 'peekToTab' && this.peek) {
+      // Like Biscuit, the page reloads as a tab; what was typed in the peek is not carried over.
+      const url = this.peek.view.webContents.getURL()
+      const appId = this.peek.appId
+      this.closeOverlay()
+      this.openTab(appId, url)
+    }
+  }
 
   /** Switch to a view, changing space if it lives in another one. */
   goToView(viewId: string): void {
@@ -535,15 +638,8 @@ export class Orbit {
     const appId = M.appIdOfView(this.state, viewId)
     if (params.linkURL) {
       items.push(
-        {
-          label: '新しいタブで開く',
-          click: () => {
-            if (!appId) return
-            const { state, id } = M.addTab(this.state, { appId, url: params.linkURL })
-            this.setState(state)
-            this.ensureView(id)
-          },
-        },
+        { label: '新しいタブで開く', click: () => appId && this.openTab(appId, params.linkURL) },
+        { label: 'Peek で開く（Shift+クリック）', click: () => appId && this.openPeek(params.linkURL, appId) },
         { label: 'リンクをコピー', click: () => clipboard.writeText(params.linkURL) },
         { type: 'separator' },
       )

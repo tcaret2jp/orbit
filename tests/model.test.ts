@@ -11,7 +11,9 @@ import {
   normalizeUrl,
   removeApp,
   removeSpace,
+  selectView,
   setFavorite,
+  toggleSplit,
 } from '../src/shared/model'
 import { decideOpen, looksLikeUrl, shouldGoHome, suggest, unreadFromTitle } from '../src/shared/logic'
 
@@ -72,6 +74,25 @@ describe('temp tabs', () => {
     expect(currentView(state)).toBe(a.id)
     state = closeTab(state, a.id)
     expect(currentView(state)).toBe(app)
+  })
+})
+
+describe('split view', () => {
+  it('splits with the previous view and swaps when the other pane is picked', () => {
+    let s = defaultState()
+    const a = addApp(s, { name: 'A', url: 'a.com' })
+    const b = addApp(a.state, { name: 'B', url: 'b.com' })
+    s = toggleSplit(b.state, a.id)
+    expect(currentView(s)).toBe(b.id)
+    expect(s.splitView[s.activeSpaceId]).toBe(a.id)
+    s = selectView(s, a.id)
+    expect(currentView(s)).toBe(a.id)
+    expect(s.splitView[s.activeSpaceId]).toBe(b.id)
+    expect(toggleSplit(s).splitView[s.activeSpaceId]).toBeUndefined()
+  })
+  it('does nothing with a single view', () => {
+    const a = addApp(defaultState(), { name: 'A', url: 'a.com' })
+    expect(toggleSplit(a.state).splitView).toEqual({})
   })
 })
 

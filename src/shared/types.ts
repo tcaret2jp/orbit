@@ -76,7 +76,16 @@ export interface RuntimeState {
   activePartition?: string
   /** webContents id of the selected view, for the extension buttons. */
   activeWebContentsId?: number
+  /** The view that the URL field and back/forward act on (the focused pane in Split View). */
+  focusedViewId?: string
   platform: NodeJS.Platform
+}
+
+export interface Rect {
+  x: number
+  y: number
+  width: number
+  height: number
 }
 
 export type OverlayMode =
@@ -87,7 +96,7 @@ export type OverlayMode =
   | { kind: 'editApp'; appId: string }
   | { kind: 'editSpace'; spaceId: string }
   | { kind: 'settings' }
-  | { kind: 'peek'; url: string; title?: string }
+  | { kind: 'peek'; url: string; title?: string; rect: Rect }
 
 export interface HistoryEntry {
   url: string

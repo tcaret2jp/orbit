@@ -49,11 +49,15 @@ function Sidebar({ snap }: { snap: Snapshot }) {
   const { state, runtime } = snap
   const space = activeSpace(state)
   const current = currentView(state)
+  const split = state.splitView[space.id]
+  // The URL field and back/forward follow the focused pane in Split View.
+  const focused = runtime.focusedViewId ?? current
   const info = (id: string): ViewInfo | undefined => runtime.views[id]
-  const currentUrl = current ? (info(current)?.url ?? state.apps[current]?.url ?? state.tabs[current]?.url) : undefined
+  const currentUrl = focused ? (info(focused)?.url ?? state.apps[focused]?.url ?? state.tabs[focused]?.url) : undefined
+  const onClass = (id: string) => (current === id ? 'on' : split === id ? 'on split' : '')
   const pinned = space.appIds.filter((id) => !state.favoriteIds.includes(id))
   const isMac = runtime.platform === 'darwin'
-  const cur = current ? info(current) : undefined
+  const cur = focused ? info(focused) : undefined
 
   // Two-finger swipe across the sidebar changes space, like Arc.
   const onWheel = (e: WheelEvent) => {
@@ -73,7 +77,7 @@ function Sidebar({ snap }: { snap: Snapshot }) {
   const appRow = (app: AppDef, index: number) => (
     <div
       key={app.id}
-      class={`row ${current === app.id ? 'on' : ''}`}
+      class={`row ${onClass(app.id)}`}
       title={app.name}
       onClick={() => send({ type: 'selectView', viewId: app.id })}
       onContextMenu={(e) => {
@@ -95,6 +99,9 @@ function Sidebar({ snap }: { snap: Snapshot }) {
           <Icon name="sidebar" />
         </button>
         <span class="grow" />
+        <button class={`icon ${split ? 'active' : ''}`} title="Split View (⌘⇧=)" onClick={() => send({ type: 'toggleSplit' })}>
+          <Icon name="split" />
+        </button>
         <button class="icon" title="戻る (⌘[)" disabled={!cur?.canGoBack} onClick={() => send({ type: 'back' })}>
           <Icon name="back" />
         </button>
@@ -121,7 +128,7 @@ function Sidebar({ snap }: { snap: Snapshot }) {
             return (
               <div
                 key={id}
-                class={`tile ${current === id ? 'on' : ''}`}
+                class={`tile ${onClass(id)}`}
                 title={app.name}
                 onClick={() => send({ type: 'selectView', viewId: id })}
                 onContextMenu={(e) => {
@@ -174,7 +181,7 @@ function Sidebar({ snap }: { snap: Snapshot }) {
           return (
             <div
               key={id}
-              class={`row tab ${current === id ? 'on' : ''}`}
+              class={`row tab ${onClass(id)}`}
               title={`${v?.title || tab.title || tab.url}\n${from} のログイン`}
               onClick={() => send({ type: 'selectView', viewId: id })}
               onAuxClick={(e) => e.button === 1 && send({ type: 'closeTab', tabId: id })}

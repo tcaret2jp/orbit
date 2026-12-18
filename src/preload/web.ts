@@ -71,3 +71,17 @@ contextBridge.executeInMainWorld({
   },
   args: [CLICK_EVENT],
 })
+
+// Shift+click on a link opens it in Peek instead of following it.
+window.addEventListener(
+  'click',
+  (e) => {
+    if (!e.shiftKey || e.metaKey || e.ctrlKey || e.altKey || e.button !== 0) return
+    const a = (e.target as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null
+    if (!a || !/^https?:/.test(a.href)) return
+    e.preventDefault()
+    e.stopImmediatePropagation()
+    ipcRenderer.send(CH.peek, a.href)
+  },
+  true,
+)

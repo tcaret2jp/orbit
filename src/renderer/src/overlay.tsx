@@ -262,6 +262,32 @@ function SettingsDialog({ state }: { state: State }) {
   )
 }
 
+function PeekFrame({ mode }: { mode: Extract<OverlayMode, { kind: 'peek' }> }) {
+  const r = mode.rect
+  let host = mode.url
+  try {
+    host = new URL(mode.url).hostname
+  } catch {}
+  return (
+    <div class="backdrop peek" onMouseDown={(e) => e.target === e.currentTarget && close()}>
+      <div class="peek-frame" style={{ left: `${r.x}px`, top: `${r.y}px`, width: `${r.width}px`, height: `${r.height}px` }}>
+        <div class="peek-bar">
+          <span class="label" title={mode.url}>
+            {mode.title || host}
+          </span>
+          <button onClick={() => send({ type: 'peekToTab' })} title="タブにする">
+            <Icon name="expand" size={14} />
+            タブにする
+          </button>
+          <button onClick={close} title="閉じる (Esc)">
+            <Icon name="close" size={14} />
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 function Overlay() {
   const snap = useOrbit()
   if (!snap) return null
@@ -278,6 +304,8 @@ function Overlay() {
       return <SpaceDialog key={mode.spaceId} state={snap.state} spaceId={mode.spaceId} />
     case 'settings':
       return <SettingsDialog state={snap.state} />
+    case 'peek':
+      return <PeekFrame mode={mode} />
     default:
       return null
   }

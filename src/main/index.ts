@@ -24,6 +24,7 @@ function start(): void {
   orbit = new Orbit()
   buildMenu(orbit)
   setupNotifications(orbit)
+  selfTest(orbit)
 }
 
 if (!app.requestSingleInstanceLock()) {
@@ -47,4 +48,19 @@ if (!app.requestSingleInstanceLock()) {
   app.on('window-all-closed', () => {
     if (process.platform !== 'darwin') app.quit()
   })
+}
+
+/** For screenshots in development: ORBIT_SELFTEST=split|peek|command opens that view after start. */
+function selfTest(o: Orbit): void {
+  const what = process.env.ORBIT_SELFTEST
+  if (!what) return
+  setTimeout(() => {
+    if (what === 'split') o.run({ type: 'toggleSplit' })
+    if (what === 'command') o.run({ type: 'openOverlay', mode: { kind: 'command', editUrl: false } })
+    if (what === 'peek') {
+      const id = o.activeViewId()
+      const appId = id ? (o.state.apps[id] ? id : o.state.tabs[id]?.appId) : undefined
+      if (appId) o.openPeek('https://example.com/', appId)
+    }
+  }, 5000)
 }

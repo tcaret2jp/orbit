@@ -215,7 +215,35 @@ export function removeSpace(state: State, id: string): State {
 export function selectView(state: State, viewId: string): State {
   const space = activeSpace(state)
   if (!viewsInSpace(state, space).includes(viewId)) return state
+  const split = state.splitView[space.id]
+  // Picking the view that is in the other pane swaps the panes instead of showing it twice.
+  if (split === viewId) {
+    const current = currentView(state)
+    return {
+      ...state,
+      activeView: { ...state.activeView, [space.id]: viewId },
+      splitView: { ...state.splitView, [space.id]: current },
+    }
+  }
   return { ...state, activeView: { ...state.activeView, [space.id]: viewId } }
+}
+
+/**
+ * Turn Split View on or off for the current space.
+ * The second pane shows `preferred` (the view you were on before) or the next view in the sidebar.
+ */
+export function toggleSplit(state: State, preferred?: string): State {
+  const space = activeSpace(state)
+  const splitView = { ...state.splitView }
+  if (splitView[space.id]) {
+    delete splitView[space.id]
+    return { ...state, splitView }
+  }
+  const current = currentView(state)
+  const views = viewsInSpace(state, space).filter((v) => v !== current)
+  const other = preferred && views.includes(preferred) ? preferred : views[0]
+  if (!other) return state
+  return { ...state, splitView: { ...splitView, [space.id]: other } }
 }
 
 export function selectSpace(state: State, spaceId: string): State {

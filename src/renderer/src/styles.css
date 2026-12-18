@@ -25,6 +25,7 @@ button { font: inherit; color: inherit; }
 button.icon { border: none; background: none; width: 26px; height: 26px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; color: var(--ink-soft); cursor: default; }
 button.icon:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
 button.icon:disabled { opacity: 0.35; }
+button.icon.active { color: var(--ink); background: var(--hover); }
 button.icon.small { width: 22px; height: 22px; }
 
 .urlbar { display: flex; align-items: center; gap: 4px; }
@@ -49,6 +50,7 @@ button.icon.small { width: 22px; height: 22px; }
 .row { display: flex; align-items: center; gap: 9px; padding: 0 8px; height: 34px; border-radius: var(--radius); white-space: nowrap; border: none; background: none; text-align: left; width: 100%; }
 .row:hover { background: var(--hover); }
 .row.on { background: var(--glass-strong); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08); }
+.row.split, .tile.split { background: rgba(255, 255, 255, 0.6); }
 .row.hint { color: var(--ink-soft); }
 .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row .close { opacity: 0; width: 20px; height: 20px; flex: none; }
@@ -74,6 +76,7 @@ button.icon.small { width: 22px; height: 22px; }
 
 /* ---------- overlay ---------- */
 .backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.22); display: flex; justify-content: center; align-items: flex-start; padding-top: 14vh; animation: fade 0.12s ease-out; }
+.backdrop.peek { padding: 0; }
 .backdrop.center { align-items: center; padding-top: 0; }
 @keyframes fade { from { opacity: 0; } }
 .panel { background: #fff; border-radius: 14px; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.28), 0 2px 8px rgba(0, 0, 0, 0.12); color: #1a1a1a; }
