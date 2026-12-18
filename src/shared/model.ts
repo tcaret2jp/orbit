@@ -330,3 +330,31 @@ export function hostLabel(url: string): string {
     return url
   }
 }
+
+const HALF_LIFE_DAYS = 30
+const DAY = 86_400_000
+
+/** How much an app's openings weigh at `now`: each opening counts 1 and halves every 30 days. */
+function useScore(app: AppDef | undefined, now: number): number {
+  if (!app?.score || !app.lastOpened) return 0
+  return app.score * Math.pow(0.5, Math.max(0, now - app.lastOpened) / DAY / HALF_LIFE_DAYS)
+}
+
+/** Count one opening of an app. */
+export function noteOpen(state: State, id: string, now: number): State {
+  const app = state.apps[id]
+  if (!app) return state
+  const score = useScore(app, now) + 1
+  return { ...state, apps: { ...state.apps, [id]: { ...app, opens: (app.opens ?? 0) + 1, score, lastOpened: now } } }
+}
+
+/**
+ * Apps in the order you are likely to want them: the ones you open most first, the more recent breaking ties,
+ * otherwise the order you put them in. Each opening fades over about a month, so old habits give way to new ones.
+ */
+export function byUse(state: State, ids: string[], now: number): string[] {
+  return ids
+    .map((id, i) => ({ id, i, s: useScore(state.apps[id], now), t: state.apps[id]?.lastOpened ?? 0 }))
+    .sort((a, b) => b.s - a.s || b.t - a.t || a.i - b.i)
+    .map((x) => x.id)
+}

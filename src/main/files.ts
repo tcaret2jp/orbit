@@ -1,6 +1,6 @@
 // Saving state and history as JSON in the app's data folder.
 import { app } from 'electron'
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { HistoryEntry, State } from '../shared/types'
 import { normalize } from '../shared/model'
@@ -12,15 +12,31 @@ function dataPath(name: string): string {
 }
 
 function readJson(name: string): unknown {
+  const file = dataPath(name)
+  if (!existsSync(file)) return undefined
   try {
-    return JSON.parse(readFileSync(dataPath(name), 'utf8'))
-  } catch {
+    return JSON.parse(readFileSync(file, 'utf8'))
+  } catch (e) {
+    // A file that is there but cannot be read is moved aside, never silently replaced by a fresh one.
+    // If even that fails, Orbit runs without saving to it, so the original stays for you to recover.
+    const aside = `${file}.broken-${Date.now()}`
+    try {
+      renameSync(file, aside)
+      console.error(`Orbit: could not read ${name}; moved it to ${aside}`, e)
+    } catch (e2) {
+      readOnly.add(name)
+      console.error(`Orbit: could not read ${name} or move it aside; not saving over it this time`, e, e2)
+    }
     return undefined
   }
 }
 
+/** Files that could not be read nor moved aside: left untouched until the next start. */
+const readOnly = new Set<string>()
+
 /** Write to a temp file first so a crash never leaves half a file. */
 function writeJson(name: string, value: unknown): void {
+  if (readOnly.has(name)) return
   const file = dataPath(name)
   writeFileSync(`${file}.tmp`, JSON.stringify(value, null, 1))
   renameSync(`${file}.tmp`, file)

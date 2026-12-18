@@ -54,10 +54,13 @@ function selfTest(o: Orbit): void {
     if (what === 'settings') o.run({ type: 'openOverlay', mode: { kind: 'settings' } })
     if (what === 'space') o.run({ type: 'openOverlay', mode: { kind: 'editSpace', spaceId: o.state.activeSpaceId } })
     if (what === 'launch') { const id = Object.keys(o.state.apps)[0]; if (id) o.run({ type: 'selectView', viewId: id }) }
-    if (what === 'fly') {
+    // fly: point at the first satellite and launch it; flyrec: the same with the first recommendation.
+    if (what === 'fly' || what === 'flyrec') {
       const js = (code: string) => o.win.webContents.executeJavaScript(code).catch(() => {})
-      void js("document.querySelector('.sat-app')?.dispatchEvent(new MouseEvent('mouseenter'))")
-      setTimeout(() => void js("document.querySelector('.sat-app.hover')?.click()"), 2000)
+      const sel = what === 'flyrec' ? '.sat-app.suggested' : '.sat-app'
+      // Mark the very satellite pointed at, and click that one (fails loudly if there is none).
+      void js(`(() => { const el = document.querySelector('${sel}'); if (!el) return console.error('selftest: no ${sel}'); el.setAttribute('data-selftest', ''); el.dispatchEvent(new MouseEvent('mouseenter')) })()`)
+      setTimeout(() => void js(`document.querySelector('[data-selftest]')?.click()`), 2000)
     }
     if (what === 'command') o.run({ type: 'openOverlay', mode: { kind: 'command', editUrl: false } })
     if (what === 'peek') {

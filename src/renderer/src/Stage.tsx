@@ -1,6 +1,7 @@
 // The Orbit screen a new window opens on. Each satellite going round the planet is one of your apps:
 // point at one and it comes forward with its icon and name; click it and it flies off to its place in the
 // sidebar while the deck (sidebar and top bar) assembles around the page.
+import { siteOf } from '../../shared/recommend'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { Favicon } from './Icon'
 
@@ -34,6 +35,8 @@ export interface Satellite {
   name: string
   favicon?: string
   unread: number
+  /** A recommended app you do not have yet (its address): picking it adds it and opens it. */
+  suggest?: string
 }
 
 /** Where a satellite was when you clicked it, so it can fly from there. */
@@ -41,6 +44,7 @@ export interface Launch {
   id: string
   name: string
   favicon?: string
+  suggest?: string
   x: number
   y: number
 }
@@ -63,15 +67,17 @@ const FLAT = 0.3
 const DEG = Math.PI / 180
 
 /** Spread the apps over the rings, evenly spaced on each, inner ring first. */
-function placeSatellites(count: number): { ring: number; phase: number }[] {
-  const perRing = RINGS.map(() => 0)
-  for (let i = 0; i < count; i++) perRing[i % RINGS.length]++
-  const seen = RINGS.map(() => 0)
-  return Array.from({ length: count }, (_, i) => {
-    const ring = i % RINGS.length
-    const phase = (seen[ring]++ / perRing[ring] + ring * 0.17) % 1
-    return { ring, phase }
+export function placeSatellites(count: number): { ring: number; phase: number }[] {
+  // Satellites come in order of use, so the first ones take the inner orbit. Each orbit holds a share that
+  // grows with its size (2 : 3 : 4); what is left over goes to the inner orbits, so they are never empty.
+  const weights = [2, 3, 4]
+  const perRing = weights.map((w) => Math.floor((count * w) / 9))
+  for (let k = perRing.reduce((a, b) => a + b, 0), ring = 0; k < count; k++, ring++) perRing[ring % weights.length]++
+  const out: { ring: number; phase: number }[] = []
+  perRing.forEach((n, ring) => {
+    for (let j = 0; j < n; j++) out.push({ ring, phase: (j / n + ring * 0.17) % 1 })
   })
+  return out
 }
 
 /** Half an orbit: the back half (top of the ellipse) is drawn behind the planet, the front half over it. */
@@ -176,7 +182,7 @@ export function Stage({
     const body = el.querySelector('.sat-body') ?? el
     const r = body.getBoundingClientRect()
     setChosen(sat.id)
-    onLaunch?.({ id: sat.id, name: sat.name, favicon: sat.favicon, x: r.left + r.width / 2, y: r.top + r.height / 2 })
+    onLaunch?.({ id: sat.id, name: sat.name, favicon: sat.favicon, suggest: sat.suggest, x: r.left + r.width / 2, y: r.top + r.height / 2 })
   }
 
   return (
@@ -207,8 +213,8 @@ export function Stage({
               if (el) els.current.set(sat.id, el)
               else els.current.delete(sat.id)
             }}
-            aria-label={`${sat.name} を開く`}
-            class={`sat-app ${hover === sat.id ? 'hover' : ''} ${chosen === sat.id ? 'chosen' : ''}`}
+            aria-label={sat.suggest ? `おすすめ：${sat.name} を追加して開く` : `${sat.name} を開く`}
+            class={`sat-app ${sat.suggest ? 'suggested' : ''} ${hover === sat.id ? 'hover' : ''} ${chosen === sat.id ? 'chosen' : ''}`}
             onMouseEnter={() => setHover(sat.id)}
             onMouseLeave={() => setHover((h) => (h === sat.id ? undefined : h))}
             // Tab reaches the satellites too; the focused one stops and comes forward like under the pointer.
@@ -220,7 +226,10 @@ export function Stage({
               <Favicon src={sat.favicon} label={sat.name} size={20} />
               {sat.unread > 0 && <span class="sat-unread" />}
             </div>
-            <div class="sat-label">{sat.name}</div>
+            <div class="sat-label">
+              {sat.suggest && <span class="sat-tag">おすすめ</span>}
+              {sat.name}
+            </div>
           </button>
         ))}
       </div>
@@ -252,7 +261,8 @@ export function Flyer({ launch, onDone }: { launch: Launch; onDone: () => void }
     const find = () => {
       const me = el.current
       if (!me) return
-      const target = document.querySelector<HTMLElement>(`[data-app="${CSS.escape(launch.id)}"] .favicon`)
+      const where = launch.suggest ? `[data-site="${CSS.escape(siteOf(launch.suggest))}"]` : `[data-app="${CSS.escape(launch.id)}"]`
+      const target = document.querySelector<HTMLElement>(`${where} .favicon`)
       if (!target && tries++ < 40) {
         frame = requestAnimationFrame(find)
         return

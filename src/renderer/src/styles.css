@@ -229,6 +229,11 @@ button.link { align-self: flex-start; border: none; background: none; padding: 0
 .sat-app.hover .sat-label { opacity: 1; transform: translateY(14px) scale(1); }
 .stage.pointing .sat-app:not(.hover) { opacity: calc(var(--fade, 1) * 0.55); }
 .sat-app.chosen { visibility: hidden; }
+/* Recommendations you do not have yet: a fainter satellite with a dashed halo, tagged in its label. */
+.sat-app.suggested .sat-body { background: radial-gradient(circle at 35% 30%, rgba(255, 255, 255, 0.78), rgba(205, 215, 255, 0.55)); box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.25), 0 0 12px rgba(170, 185, 255, 0.3); }
+.sat-app.suggested .sat-body::before { content: ''; position: absolute; inset: -5px; border-radius: 50%; border: 1px dashed rgba(200, 210, 255, 0.55); }
+.sat-app.suggested:not(.hover) .sat-body .favicon { opacity: 0.8; }
+.sat-tag { margin-right: 6px; padding: 1px 6px; border-radius: 999px; font-size: 10px; letter-spacing: 0.04em; color: #0b0d24; background: #ffe7a8; }
 
 .wordmark { position: absolute; left: 0; right: 0; bottom: 14%; font-size: 42px; font-weight: 300; letter-spacing: 0.32em; padding-left: 0.32em; display: flex; justify-content: center; pointer-events: none; }
 .wordmark span { display: inline-block; animation: letter 1.1s cubic-bezier(0.2, 0.8, 0.2, 1) both; background: linear-gradient(180deg, #fff, #b9c3ff); -webkit-background-clip: text; background-clip: text; color: transparent; }

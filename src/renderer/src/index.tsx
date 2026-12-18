@@ -3,7 +3,8 @@ import { render } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import type { Command } from '../../shared/ipc'
 import type { AppDef, Settings, State, ViewInfo } from '../../shared/types'
-import { activeSpace, currentView, SIDEBAR_MAX, SIDEBAR_MIN } from '../../shared/model'
+import { activeSpace, byUse, currentView, SIDEBAR_MAX, SIDEBAR_MIN } from '../../shared/model'
+import { recommendationsFor, siteOf } from '../../shared/recommend'
 import { Flyer, Stage, starField, type Launch, type Satellite } from './Stage'
 import { Favicon, Icon } from './Icon'
 import { hostOf, orbit, useOrbit, type Snapshot } from './store'
@@ -200,6 +201,7 @@ function Sidebar({ snap }: { snap: Snapshot }) {
     <div
       key={app.id}
       data-app={app.id}
+      data-site={siteOf(app.url)}
       class={`row ${onClass(app.id)}`}
       title={app.name}
       onClick={() => send({ type: 'selectView', viewId: app.id })}
@@ -240,6 +242,7 @@ function Sidebar({ snap }: { snap: Snapshot }) {
               <div
                 key={id}
                 data-app={id}
+                data-site={siteOf(app.url)}
                 class={`tile ${onClass(id)}`}
                 title={app.name}
                 onClick={() => send({ type: 'selectView', viewId: id })}
@@ -434,15 +437,26 @@ function Sky() {
 const MAX_SATELLITES = 12
 
 /** The apps that go round the planet: favorites, then the ones pinned in this space. */
-function satellitesOf(snap: Snapshot): Satellite[] {
+function satellitesOf(snap: Snapshot, now: number): Satellite[] {
   const { state, runtime } = snap
   const ids = [...state.favoriteIds, ...activeSpace(state).appIds.filter((id) => !state.favoriteIds.includes(id))]
-  // Up to 12 fit round the planet without crowding; the rest are a ⌘O away.
-  return ids
-    .filter((id) => state.apps[id])
+  // Your apps, the ones you open most first. Up to 12 fit round the planet without crowding; the rest are a ⌘O away.
+  const mine: Satellite[] = byUse(state, ids.filter((id) => state.apps[id]), now)
     .slice(0, MAX_SATELLITES)
     .map((id) => ({ id, name: state.apps[id].name, favicon: runtime.views[id]?.favicon ?? state.apps[id].favicon, unread: runtime.views[id]?.unread ?? 0 }))
+  // While you have only a few, apps people open all day fill the sky as recommendations.
+  const extra = recommendationsFor(state, RECOMMEND_UNTIL - mine.length).map((r) => ({
+    id: `rec-${r.id}`,
+    name: r.name,
+    favicon: r.favicon,
+    unread: 0,
+    suggest: r.url,
+  }))
+  return [...mine, ...extra]
 }
+
+/** Recommendations fill the Orbit screen up to this many satellites. */
+const RECOMMEND_UNTIL = 8
 
 function Root() {
   const snap = useOrbit()
@@ -450,6 +464,7 @@ function Root() {
   // Bumped to reset the Orbit screen if a launch does not go through.
   const [stageKey, setStageKey] = useState(0)
   const homeRef = useRef(true)
+  const openedAt = useRef(Date.now())
   const [assembling, setAssembling] = useState(false)
   const wasHome = useRef<boolean | undefined>(undefined)
   const home = snap?.runtime.home ?? true
@@ -469,12 +484,16 @@ function Root() {
   applyTheme(snap.state.settings.theme, space.color)
   const cosmos = snap.state.settings.theme === 'cosmos'
   const { topBar, sidebarHidden, sidebarWidth } = snap.state.settings
-  const satellites = satellitesOf(snap)
+  // The order is worked out once a window opens (not on every update), so satellites do not swap places under you.
+  const satellites = satellitesOf(snap, openedAt.current)
   // The Orbit screen fills the window at first; after launch it shrinks into the page area, under the page.
   const showStage = home || snap.runtime.launching || !currentView(snap.state)
   const more = satellites.length >= MAX_SATELLITES ? ' ほかのアプリは ⌘O で。' : '（⌘O で探す）'
+  const suggesting = satellites.some((s) => s.suggest)
   const hint = satellites.length
-    ? `アプリの衛星を選んで、出発。${more}`
+    ? suggesting
+      ? '衛星を選んで、出発。点線の衛星はおすすめ（選ぶとこのスペースに追加）。'
+      : `よく開くアプリほど内側の軌道に。選んで、出発。${more}`
     : Object.keys(snap.state.apps).length
       ? 'このスペースにはまだアプリがありません（⌘N で追加）'
       : 'まずはアプリを追加（⌘N）'
@@ -509,8 +528,14 @@ function Root() {
             onLaunch={(l) => {
               // No flight when there is no sidebar to land in, or when motion is turned down.
               const fly = !sidebarHidden && !matchMedia('(prefers-reduced-motion: reduce)').matches
-              if (fly) setFlyer(l)
-              send({ type: 'selectView', viewId: l.id })
+              if (l.suggest) {
+                // A recommendation: add it to this space, and land on its new row (found by its site).
+                if (fly) setFlyer(l)
+                send({ type: 'addApp', name: l.name, url: l.suggest, spaceId: snap.state.activeSpaceId, favorite: false })
+              } else {
+                if (fly) setFlyer(l)
+                send({ type: 'selectView', viewId: l.id })
+              }
               // If the app could not be opened, put the Orbit screen back as it was.
               window.setTimeout(() => {
                 if (!homeRef.current) return

@@ -9,6 +9,11 @@ export interface AppDef {
   favicon?: string
   /** Mute OS notifications from this app. */
   muted?: boolean
+  /** How many times you have opened (switched to) this app, and when last: orders the Orbit screen. */
+  opens?: number
+  lastOpened?: number
+  /** Openings, each fading by half every 30 days, as of `lastOpened`. */
+  score?: number
 }
 
 /** A tab that a link opened in a new tab. It keeps the login of the app it came from. */

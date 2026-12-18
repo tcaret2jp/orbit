@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import * as R from "../src/shared/recommend"
+import { placeSatellites } from "../src/renderer/src/Stage"
 import * as M from "../src/shared/model"
 import {
   addApp,
@@ -228,5 +230,64 @@ describe('theme', () => {
     const saved = { ...M.defaultState(), settings: { ...M.defaultState().settings, theme: 'neon' } }
     expect(M.normalize(saved as unknown as Parameters<typeof M.normalize>[0]).settings.theme).toBe('cosmos')
     expect(M.patchSettings(M.defaultState().settings, { theme: 'arc' }).theme).toBe('arc')
+  })
+})
+
+describe('Orbit screen order and recommendations', () => {
+  const day = 86_400_000
+  const base = () => {
+    let s = M.defaultState()
+    const a = M.addApp(s, { name: 'A', url: 'https://a.example/' })
+    const b = M.addApp(a.state, { name: 'B', url: 'https://b.example/' })
+    const c = M.addApp(b.state, { name: 'Gmail', url: 'https://mail.google.com/mail/u/0/' })
+    s = c.state
+    return { s, a: a.id, b: b.id, c: c.id }
+  }
+
+  it('counts openings and puts the most used first, keeping your order otherwise', () => {
+    const { s, a, b, c } = base()
+    const now = 100 * day
+    expect(M.byUse(s, [a, b, c], now)).toEqual([a, b, c])
+    let t = M.noteOpen(s, c, now)
+    t = M.noteOpen(t, c, now)
+    t = M.noteOpen(t, b, now)
+    expect(t.apps[c].opens).toBe(2)
+    expect(M.byUse(t, [a, b, c], now)).toEqual([c, b, a])
+  })
+
+  it('lets old habits fade, even when an old app is opened once more', () => {
+    const { s, a, b } = base()
+    let t = s
+    for (let i = 0; i < 100; i++) t = M.noteOpen(t, a, 0)
+    // Four months later: a is opened once, b a few times.
+    t = M.noteOpen(t, a, 120 * day)
+    for (let i = 0; i < 8; i++) t = M.noteOpen(t, b, 120 * day)
+    expect(t.apps[a].opens).toBe(101)
+    expect(M.byUse(t, [a, b], 120 * day)).toEqual([b, a])
+  })
+
+  it('recommends only sites you do not have yet', () => {
+    const { s } = base()
+    const recs = R.recommendationsFor(s, 20)
+    expect(recs.find((r) => r.id === 'gmail')).toBeUndefined()
+    expect(recs.length).toBe(R.RECOMMENDED.length - 1)
+    expect(R.recommendationsFor(s, 0)).toEqual([])
+    expect(R.recommendationsFor(s, -3)).toEqual([])
+  })
+
+})
+
+describe('placing satellites on the orbits', () => {
+  it('fills the inner orbit first, in proportion 2 : 3 : 4, never losing one', () => {
+    for (let n = 0; n <= 20; n++) {
+      const slots = placeSatellites(n)
+      expect(slots.length).toBe(n)
+      // in order of use: rings never go back inwards
+      for (let i = 1; i < n; i++) expect(slots[i].ring).toBeGreaterThanOrEqual(slots[i - 1].ring)
+    }
+    const per = (n: number) => [0, 1, 2].map((r) => placeSatellites(n).filter((x) => x.ring === r).length)
+    expect(per(9)).toEqual([2, 3, 4])
+    expect(per(1)).toEqual([1, 0, 0])
+    for (let n = 1; n < 20; n++) expect(per(n)[0]).toBeLessThanOrEqual(per(n + 1)[0])
   })
 })

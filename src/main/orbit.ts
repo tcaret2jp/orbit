@@ -66,6 +66,8 @@ export class Orbit {
   private peek: { view: WebContentsView; appId: string } | undefined
   /** A new window starts at the Orbit screen; the first app you open leaves it. */
   private home = true
+  /** The view last counted as opened (see setState). */
+  private lastShown: string | undefined
   /** True while the launch animation plays, between leaving the Orbit screen and showing the page. */
   private launching = false
   private launchTimer: NodeJS.Timeout | undefined
@@ -132,6 +134,15 @@ export class Orbit {
 
   /** Save and send the new state. `reshow` puts the right views back in the window. */
   setState(next: State, reshow = true): void {
+    // Every time a different app comes on screen (from the sidebar, ⌘O, a notification, a space switch…)
+    // counts as opening it, which orders the Orbit screen. Temp tabs and the Orbit screen itself do not count.
+    if (!this.home) {
+      const shown = M.currentView(next)
+      if (shown !== this.lastShown) {
+        this.lastShown = shown
+        if (shown && next.apps[shown]) next = M.noteOpen(next, shown, Date.now())
+      }
+    }
     const spaceChanged = next.activeSpaceId !== this.state.activeSpaceId
     const topBarChanged = next.settings.topBar !== this.state.settings.topBar
     const colorChanged = M.windowColor(next) !== M.windowColor(this.state)
@@ -623,11 +634,12 @@ export class Orbit {
         break
       case 'addApp': {
         if (!M.isWebUrl(M.normalizeUrl(cmd.url))) return
-        const { state, id } = M.addApp(s, { name: cmd.name, url: cmd.url, spaceId: cmd.spaceId, favorite: cmd.favorite })
+        const added = M.addApp(s, { name: cmd.name, url: cmd.url, spaceId: cmd.spaceId, favorite: cmd.favorite })
+        const id = added.id
         this.closeOverlay()
         // A new app in this space opens straight away, leaving the Orbit screen.
-        if (M.currentView(state) === id) this.leaveHome()
-        this.setState(state)
+        if (M.currentView(added.state) === id) this.leaveHome()
+        this.setState(added.state)
         this.ensureView(id)
         break
       }
