@@ -59,5 +59,6 @@ export const CH = {
   overlay: 'orbit:overlay',
   // From web pages (web preload).
   notify: 'orbit:web-notify',
+  notifyClick: 'orbit:web-notify-click',
   peek: 'orbit:web-peek',
 } as const

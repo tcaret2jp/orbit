@@ -28,6 +28,8 @@ export class Orbit {
   private readonly history = new HistoryFile()
   private readonly views = new Map<string, WebContentsView>()
   private readonly info = new Map<string, ViewInfo>()
+  /** Notifications that arrived while a view was not being looked at. */
+  private readonly notified = new Map<string, number>()
   private overlayView: WebContentsView
   private overlay: OverlayMode = { kind: 'none' }
   private runtimeTimer: NodeJS.Timeout | undefined
@@ -64,6 +66,10 @@ export class Orbit {
     })
 
     this.win.on('resize', () => this.layout())
+    this.win.on('focus', () => {
+      for (const id of [...this.notified.keys()]) if (this.isVisible(id)) this.notified.delete(id)
+      this.scheduleRuntime()
+    })
     this.win.on('closed', () => this.flush())
     this.registerIpc()
 
@@ -91,6 +97,24 @@ export class Orbit {
   }
 
   // ---------- views ----------
+
+  viewIdOf(wc: WebContents): string | undefined {
+    for (const [id, view] of this.views) if (view.webContents === wc) return id
+    return undefined
+  }
+
+  isVisible(viewId: string): boolean {
+    return M.currentView(this.state) === viewId || this.state.splitView[this.state.activeSpaceId] === viewId
+  }
+
+  bumpUnread(viewId: string): void {
+    this.notified.set(viewId, (this.notified.get(viewId) ?? 0) + 1)
+    this.scheduleRuntime()
+  }
+
+  private unreadOf(viewId: string): number {
+    return Math.max(this.info.get(viewId)?.unread ?? 0, this.notified.get(viewId) ?? 0)
+  }
 
   private ensureView(viewId: string): WebContentsView | undefined {
     const existing = this.views.get(viewId)
@@ -188,6 +212,7 @@ export class Orbit {
     this.win.contentView.removeChildView(view)
     this.views.delete(viewId)
     this.info.delete(viewId)
+    this.notified.delete(viewId)
     if (!view.webContents.isDestroyed()) view.webContents.close()
     this.scheduleRuntime()
   }
@@ -205,6 +230,7 @@ export class Orbit {
     if (this.overlay.kind !== 'none') this.win.contentView.addChildView(this.overlayView)
     this.layout()
     const active = current ? this.views.get(current) : undefined
+    for (const id of visible) this.notified.delete(id)
     for (const hook of this.selectHooks) hook(active)
     if (this.overlay.kind === 'none' && active && this.win.isFocused()) active.webContents.focus()
     this.scheduleRuntime()
@@ -264,7 +290,7 @@ export class Orbit {
     const appId = current ? M.appIdOfView(this.state, current) : undefined
     const wc = this.currentWebContents()
     return {
-      views: Object.fromEntries(this.info),
+      views: Object.fromEntries([...this.info].map(([id, v]) => [id, { ...v, unread: this.unreadOf(id) }])),
       activePartition: appId ? M.partitionOf(appId) : undefined,
       activeWebContentsId: wc?.id,
       platform: process.platform,
@@ -283,9 +309,9 @@ export class Orbit {
   /** Total unread across apps that are not muted. Notifications may extend this. */
   unreadTotal(): number {
     let n = 0
-    for (const [id, info] of this.info) {
+    for (const id of this.info.keys()) {
       const app = this.state.apps[id]
-      if (app && !app.muted) n += info.unread
+      if (app && !app.muted) n += this.unreadOf(id)
     }
     return n
   }

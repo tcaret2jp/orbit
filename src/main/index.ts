@@ -1,24 +1,29 @@
 import { BrowserWindow, app, session } from 'electron'
 import { Orbit } from './orbit'
 import { buildMenu } from './menu'
+import { setupNotifications } from './notifications'
 
 let orbit: Orbit | undefined
 
 // For testing: keep data in another folder.
 if (process.env.ORBIT_USER_DATA) app.setPath('userData', process.env.ORBIT_USER_DATA)
 
+const ALLOWED = ['notifications', 'clipboard-sanitized-write', 'fullscreen', 'media', 'pointerLock']
+
 function allowPermissions(): void {
   // Each app's login lives in its own partition. Allow what web apps commonly ask for.
   app.on('session-created', (s) => {
     s.setPermissionRequestHandler((_wc, permission, callback) => {
-      callback(['notifications', 'clipboard-sanitized-write', 'fullscreen', 'media', 'pointerLock'].includes(permission))
+      callback(ALLOWED.includes(permission))
     })
+    s.setPermissionCheckHandler((_wc, permission) => ALLOWED.includes(permission))
   })
 }
 
 function start(): void {
   orbit = new Orbit()
   buildMenu(orbit)
+  setupNotifications(orbit)
 }
 
 if (!app.requestSingleInstanceLock()) {
