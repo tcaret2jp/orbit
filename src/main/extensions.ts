@@ -1,7 +1,7 @@
 // Chrome extensions: one ElectronChromeExtensions per app session, all loaded from one shared folder.
 import { app, dialog, ipcMain, session as electronSession } from 'electron'
 import type { Session } from 'electron'
-import { mkdirSync, watch } from 'node:fs'
+import { mkdirSync, renameSync, rmSync, watch, type FSWatcher } from 'node:fs'
 import { join } from 'node:path'
 import { ElectronChromeExtensions } from 'electron-chrome-extensions'
 import { installChromeWebStore, installExtension, loadAllExtensions, uninstallExtension } from 'electron-chrome-web-store'
@@ -11,81 +11,160 @@ import type { Orbit } from './orbit'
 
 const STORE_URL = 'https://chromewebstore.google.com/'
 
-export function setupExtensions(orbit: Orbit): void {
-  const extensionsPath = join(app.getPath('userData'), 'Extensions')
-  mkdirSync(extensionsPath, { recursive: true })
-  const sessions = new Map<Session, { appId: string; ext: ElectronChromeExtensions }>()
-  let first = true
+// Sessions outlive the window (macOS keeps the app open), and ElectronChromeExtensions may only be
+// created once per session, so this state is kept for the whole run and pointed at the current window.
+let orbit: Orbit | undefined
+const sessions = new Map<Session, { appId: string; ext: ElectronChromeExtensions }>()
+let storeAutoUpdate = true
+/** While a tab is being registered, the library selects it; that must not change what you see. */
+let registering = false
+
+function extensionsPath(): string {
+  const dir = join(app.getPath('userData'), 'Extensions')
+  mkdirSync(dir, { recursive: true })
+  return dir
+}
+
+function parentWindow() {
+  return orbit && !orbit.win.isDestroyed() ? orbit.win : undefined
+}
+
+async function confirm(message: string, detail: string, icon?: Electron.NativeImage): Promise<boolean> {
+  const win = parentWindow()
+  const opts = { type: 'question' as const, buttons: ['許可', 'キャンセル'], defaultId: 1, cancelId: 1, message, detail, icon }
+  const { response } = win ? await dialog.showMessageBox(win, opts) : await dialog.showMessageBox(opts)
+  return response === 0
+}
+
+function describePermissions(manifest: chrome.runtime.Manifest | undefined): string {
+  const perms = [...((manifest?.permissions as string[] | undefined) ?? []), ...((manifest?.host_permissions as string[] | undefined) ?? [])]
+  return perms.length ? `求める権限：${perms.join(', ')}` : '特別な権限は求めていません。'
+}
+
+function prepareSession(session: Session, appId: string): void {
+  if (sessions.has(session)) return
+  const ext = new ElectronChromeExtensions({
+    session,
+    async createTab(details) {
+      const o = orbit
+      const id = o?.openTab(appId, details.url ?? STORE_URL, details.active !== false)
+      const view = id ? o?.viewOf(id) : undefined
+      if (!o || !view) throw new Error('Could not open the tab')
+      return [view.webContents, o.win]
+    },
+    selectTab(wc) {
+      if (registering || !orbit) return
+      const id = orbit.viewIdOf(wc)
+      if (id) orbit.goToView(id)
+    },
+    removeTab(wc) {
+      const id = orbit?.viewIdOf(wc)
+      if (id && orbit?.state.tabs[id]) orbit.run({ type: 'closeTab', tabId: id })
+    },
+    async createWindow(details) {
+      const o = orbit
+      if (!o) throw new Error('No window')
+      const urls = Array.isArray(details.url) ? details.url : details.url ? [details.url] : []
+      for (const url of urls) o.openTab(appId, url)
+      return o.win
+    },
+    // Orbit has one window shared by every app; an extension may not close it.
+    removeWindow() {},
+    async requestPermissions(extension, permissions) {
+      const list = [...(permissions.permissions ?? []), ...(permissions.origins ?? [])]
+      return confirm(`「${extension.name}」が追加の権限を求めています`, list.join(', ') || '（内容なし）')
+    },
+  })
+  sessions.set(session, { appId, ext })
+  void installChromeWebStore({
+    session,
+    extensionsPath: extensionsPath(),
+    autoUpdate: storeAutoUpdate,
+    beforeInstall: async (details) => {
+      const ok = await confirm(
+        `「${details.localizedName}」を追加しますか？`,
+        `${describePermissions(details.manifest as chrome.runtime.Manifest)}\nすべてのアプリで使えるようになります。Chrome と同じには動かない拡張機能もあります。`,
+        details.icon,
+      )
+      return { action: ok ? 'allow' : 'deny' }
+    },
+  }).catch((err) => console.error('Chrome Web Store setup failed', err))
+  storeAutoUpdate = false
+}
+
+/**
+ * Add an extension by Web Store id. It is downloaded to a holding folder first, so nothing loads
+ * until you have seen what it asks for; then it moves to the shared folder and loads in every app.
+ */
+async function addById(id: string): Promise<void> {
+  const all = [...sessions.keys()]
+  if (!all.length) return
+  const dir = extensionsPath()
+  const pending = join(app.getPath('userData'), 'ExtensionsPending')
+  mkdirSync(pending, { recursive: true })
+  const probe = all[0]
+  if (probe.extensions.getExtension(id)) return
+  const ext = await installExtension(id, { session: probe, extensionsPath: pending })
+  probe.extensions.removeExtension(id)
+  const ok = await confirm(`「${ext.name}」を追加しますか？`, `${describePermissions(ext.manifest as chrome.runtime.Manifest)}\nすべてのアプリで使えるようになります。`)
+  const from = join(pending, id)
+  if (!ok) {
+    rmSync(from, { recursive: true, force: true })
+    return
+  }
+  rmSync(join(dir, id), { recursive: true, force: true })
+  renameSync(from, join(dir, id))
+  for (const s of all) await loadAllExtensions(s, dir).catch(() => {})
+}
+
+export function setupExtensions(o: Orbit): void {
+  orbit = o
+  const dir = extensionsPath()
 
   // The sidebar shows extension buttons with <browser-action-list>, which needs crx:// icons.
   ElectronChromeExtensions.handleCRXProtocol(electronSession.defaultSession)
 
-  orbit.partitionHooks.push((session, appId) => {
-    const ext = new ElectronChromeExtensions({
-      session,
-      async createTab(details) {
-        const id = orbit.openTab(appId, details.url ?? STORE_URL, details.active !== false)
-        const view = id ? orbit.viewOf(id) : undefined
-        if (!view) throw new Error('Could not open the tab')
-        return [view.webContents, orbit.win]
-      },
-      selectTab(wc) {
-        const id = orbit.viewIdOf(wc)
-        if (id) orbit.goToView(id)
-      },
-      removeTab(wc) {
-        const id = orbit.viewIdOf(wc)
-        if (id && orbit.state.tabs[id]) orbit.run({ type: 'closeTab', tabId: id })
-      },
-      async createWindow(details) {
-        const urls = Array.isArray(details.url) ? details.url : details.url ? [details.url] : []
-        for (const url of urls) orbit.openTab(appId, url)
-        return orbit.win
-      },
-    })
-    sessions.set(session, { appId, ext })
-    void installChromeWebStore({
-      session,
-      extensionsPath,
-      autoUpdate: first,
-      beforeInstall: async (details) => {
-        const { response } = await dialog.showMessageBox(orbit.win, {
-          type: 'question',
-          buttons: ['追加', 'キャンセル'],
-          defaultId: 0,
-          cancelId: 1,
-          message: `「${details.localizedName}」を追加しますか？`,
-          detail: 'すべてのアプリで使えるようになります。Chrome と同じには動かない拡張機能もあります。',
-          icon: details.icon,
-        })
-        return { action: response === 0 ? 'allow' : 'deny' }
-      },
-    }).catch((err) => console.error('Chrome Web Store setup failed', err))
-    first = false
-  })
-
-  orbit.viewHooks.push((_viewId, view) => {
+  o.partitionHooks.push((session, appId) => prepareSession(session, appId))
+  o.viewHooks.push((_viewId, view) => {
     const entry = sessions.get(view.webContents.session)
-    entry?.ext.addTab(view.webContents, orbit.win)
+    if (!entry) return
+    registering = true
+    try {
+      entry.ext.addTab(view.webContents, o.win)
+    } finally {
+      registering = false
+    }
   })
-  orbit.selectHooks.push((view) => {
+  o.selectHooks.push((view) => {
     if (!view) return
-    sessions.get(view.webContents.session)?.ext.selectTab(view.webContents)
+    registering = true
+    try {
+      sessions.get(view.webContents.session)?.ext.selectTab(view.webContents)
+    } finally {
+      registering = false
+    }
   })
-  orbit.pageMenuExtras.push((wc, params) => sessions.get(wc.session)?.ext.getContextMenuItems(wc, params) ?? [])
+  o.pageMenuExtras.push((wc, params) => sessions.get(wc.session)?.ext.getContextMenuItems(wc, params) ?? [])
 
   // An extension added from the store in one app shows up in all the others.
   let timer: NodeJS.Timeout | undefined
+  let watcher: FSWatcher | undefined
   try {
-    watch(extensionsPath, () => {
+    watcher = watch(dir, () => {
       clearTimeout(timer)
       timer = setTimeout(() => {
-        for (const s of sessions.keys()) void loadAllExtensions(s, extensionsPath).catch(() => {})
+        for (const s of sessions.keys()) void loadAllExtensions(s, dir).catch(() => {})
+        o.notifyExtensionsChanged()
       }, 1500)
     })
   } catch {
     // Watching is a nicety; extensions also load at the next start.
   }
+  o.disposeHooks.push(() => {
+    clearTimeout(timer)
+    watcher?.close()
+    if (orbit === o) orbit = undefined
+  })
 
   const list = (): ExtensionInfo[] => {
     const seen = new Map<string, ExtensionInfo>()
@@ -96,34 +175,29 @@ export function setupExtensions(orbit: Orbit): void {
   }
 
   ipcMain.removeHandler(CH.extensions)
-  ipcMain.handle(CH.extensions, (e) => (orbit.isOwnUi(e.sender) ? list() : []))
+  ipcMain.handle(CH.extensions, (e) => (o.isOwnUi(e.sender) ? list() : []))
 
-  const previous = orbit.extraCommands
-  orbit.extraCommands = (cmd) => {
+  const previous = o.extraCommands
+  o.extraCommands = (cmd) => {
     if (cmd.type === 'installExtension') {
       const id = extensionIdFrom(cmd.idOrUrl)
       if (!id) {
-        void dialog.showMessageBox(orbit.win, { type: 'warning', message: 'ウェブストアの URL か拡張機能の ID を入れてください' })
+        void dialog.showMessageBox(o.win, { type: 'warning', message: 'ウェブストアの URL か拡張機能の ID を入れてください' })
         return
       }
-      void (async () => {
-        try {
-          for (const s of sessions.keys()) await installExtension(id, { session: s, extensionsPath })
-          orbit.notifyExtensionsChanged()
-        } catch (err) {
-          void dialog.showMessageBox(orbit.win, { type: 'error', message: '拡張機能を追加できませんでした', detail: String(err) })
-        }
-      })()
+      void addById(id)
+        .then(() => o.notifyExtensionsChanged())
+        .catch((err) => dialog.showMessageBox(o.win, { type: 'error', message: '拡張機能を追加できませんでした', detail: String(err) }))
     } else if (cmd.type === 'removeExtension') {
       void (async () => {
-        for (const s of sessions.keys()) await uninstallExtension(cmd.id, { session: s, extensionsPath }).catch(() => {})
-        orbit.notifyExtensionsChanged()
+        for (const s of sessions.keys()) await uninstallExtension(cmd.id, { session: s, extensionsPath: dir }).catch(() => {})
+        o.notifyExtensionsChanged()
       })()
     } else if (cmd.type === 'openWebStore') {
-      const id = orbit.activeViewId()
-      const appId = id ? (orbit.state.apps[id] ? id : orbit.state.tabs[id]?.appId) : undefined
-      orbit.closeOverlay()
-      if (appId) orbit.openTab(appId, STORE_URL)
+      const id = o.activeViewId()
+      const appId = id ? (o.state.apps[id] ? id : o.state.tabs[id]?.appId) : undefined
+      o.closeOverlay()
+      if (appId) o.openTab(appId, STORE_URL)
     } else {
       previous(cmd)
     }

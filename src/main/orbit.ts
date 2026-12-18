@@ -43,6 +43,8 @@ export class Orbit {
   /** Called for every new page view, so features (notifications, extensions) can hook in. */
   readonly viewHooks: ((viewId: string, view: WebContentsView, partition: string) => void)[] = []
   readonly selectHooks: ((view: WebContentsView | undefined) => void)[] = []
+  /** Called when the window goes away, so features can let go of timers and watchers. */
+  readonly disposeHooks: (() => void)[] = []
 
   constructor() {
     const isMac = process.platform === 'darwin'
@@ -117,6 +119,7 @@ export class Orbit {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    for (const hook of this.disposeHooks) hook()
     this.flush()
     clearTimeout(this.runtimeTimer)
     this.closePeek()
@@ -252,6 +255,7 @@ export class Orbit {
     wc.on('focus', () => {
       if (this.focusedView !== viewId) {
         this.focusedView = viewId
+        for (const hook of this.selectHooks) hook(view)
         this.scheduleRuntime()
       }
     })
@@ -282,8 +286,9 @@ export class Orbit {
     if (this.overlay.kind !== 'none') this.win.contentView.addChildView(this.overlayView)
     if (this.peek) this.win.contentView.addChildView(this.peek.view)
     this.layout()
-    const active = current ? this.views.get(current) : undefined
-    for (const id of visible) this.notified.delete(id)
+    const activeId = this.activeViewId()
+    const active = activeId ? this.views.get(activeId) : undefined
+    if (this.win.isFocused()) for (const id of visible) this.notified.delete(id)
     for (const hook of this.selectHooks) hook(active)
     if (this.overlay.kind === 'none' && active && this.win.isFocused()) active.webContents.focus()
     this.scheduleRuntime()
@@ -314,6 +319,11 @@ export class Orbit {
     if (this.peek && this.overlay.kind === 'peek') {
       const f = this.peekRect()
       this.peek.view.setBounds({ x: f.x, y: f.y + PEEK_BAR, width: f.width, height: f.height - PEEK_BAR })
+      const old = this.overlay.rect
+      if (old.x !== f.x || old.y !== f.y || old.width !== f.width || old.height !== f.height) {
+        this.overlay = { ...this.overlay, rect: f }
+        this.broadcast(CH.overlay, this.overlay)
+      }
     }
   }
 
@@ -461,7 +471,8 @@ export class Orbit {
   unreadTotal(): number {
     let n = 0
     for (const id of this.info.keys()) {
-      const app = this.state.apps[id]
+      const appId = M.appIdOfView(this.state, id)
+      const app = appId ? this.state.apps[appId] : undefined
       if (app && !app.muted) n += this.unreadOf(id)
     }
     return n
@@ -487,15 +498,17 @@ export class Orbit {
     })
     ipcMain.handle(CH.suggest, (e, query: string) => {
       if (!this.isOwnUi(e.sender)) return []
-      const current = M.currentView(this.state)
+      const current = this.activeViewId()
       const appId = current ? M.appIdOfView(this.state, current) : undefined
       return suggest(this.state, Object.fromEntries(this.info), this.history.forApp(appId), query, current)
     })
     ipcMain.removeAllListeners(CH.peek)
     ipcMain.on(CH.peek, (e, url: string) => {
+      // Only a page you can see, in its main frame, may open a Peek.
       const viewId = this.viewIdOf(e.sender)
-      const appId = viewId ? M.appIdOfView(this.state, viewId) : undefined
-      if (appId && decideOpen(String(url), 'foreground-tab') === 'tab') this.openPeek(String(url), appId)
+      if (!viewId || !this.isVisible(viewId) || e.senderFrame !== e.sender.mainFrame || this.overlay.kind !== 'none') return
+      const appId = M.appIdOfView(this.state, viewId)
+      if (appId && typeof url === 'string' && decideOpen(url, 'foreground-tab') === 'tab') this.openPeek(url, appId)
     })
     ipcMain.on(CH.cmd, (e, cmd: Command) => {
       if (!this.isOwnUi(e.sender)) return

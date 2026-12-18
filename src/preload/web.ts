@@ -4,13 +4,16 @@ import { contextBridge, ipcRenderer } from 'electron'
 import { CH } from '../shared/ipc'
 
 const CLICK_EVENT = 'orbit-notification-click'
+/** Changes with every page load, so a click on an old notification never reaches a newer page. */
+const DOC = `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`
 
-contextBridge.exposeInMainWorld('__orbitNotify', (id: number, title: string, body: string, tag: string, silent: boolean) => {
-  ipcRenderer.send(CH.notify, { id, title: String(title).slice(0, 200), body: String(body).slice(0, 500), tag: String(tag), silent: !!silent })
+contextBridge.exposeInMainWorld('__orbitNotify', (id: unknown, title: unknown, body: unknown, tag: unknown, silent: unknown) => {
+  if (typeof id !== 'number') return
+  ipcRenderer.send(CH.notify, { id, doc: DOC, title: String(title).slice(0, 200), body: String(body).slice(0, 500), tag: String(tag).slice(0, 100), silent: !!silent })
 })
 
-ipcRenderer.on(CH.notifyClick, (_e, id: number) => {
-  window.dispatchEvent(new CustomEvent(CLICK_EVENT, { detail: id }))
+ipcRenderer.on(CH.notifyClick, (_e, click: { id: number; doc: string }) => {
+  if (click?.doc === DOC) window.dispatchEvent(new CustomEvent(CLICK_EVENT, { detail: click.id }))
 })
 
 // Replace window.Notification in the page itself. Runs before the page's own scripts.
@@ -46,6 +49,8 @@ contextBridge.executeInMainWorld({
         this.data = options.data
         const id = next++
         live.set(id, this)
+        // Keep only recent notifications so a long-running page does not pile them up.
+        if (live.size > 50) live.delete(live.keys().next().value as number)
         send(id, this.title, this.body, this.tag, !!options.silent)
         setTimeout(() => {
           const e = new Event('show')
@@ -63,6 +68,7 @@ contextBridge.executeInMainWorld({
     window.addEventListener(clickEvent, (e) => {
       const n = live.get((e as CustomEvent<number>).detail)
       if (!n) return
+      live.delete((e as CustomEvent<number>).detail)
       const ev = new Event('click', { cancelable: true })
       n.onclick?.(ev)
       n.dispatchEvent(ev)
@@ -76,7 +82,7 @@ contextBridge.executeInMainWorld({
 window.addEventListener(
   'click',
   (e) => {
-    if (!e.shiftKey || e.metaKey || e.ctrlKey || e.altKey || e.button !== 0) return
+    if (!e.isTrusted || !e.shiftKey || e.metaKey || e.ctrlKey || e.altKey || e.button !== 0) return
     const a = (e.target as Element | null)?.closest?.('a[href]') as HTMLAnchorElement | null
     if (!a || !/^https?:/.test(a.href)) return
     e.preventDefault()

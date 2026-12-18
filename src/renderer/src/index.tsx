@@ -201,6 +201,7 @@ function Sidebar({ snap }: { snap: Snapshot }) {
             >
               <Favicon src={v?.favicon ?? tab.favicon} label={v?.title || tab.title || hostOf(tab.url)} />
               <span class="label">{v?.title || tab.title || hostOf(tab.url)}</span>
+              <Unread n={v?.unread ?? 0} settings={state.settings} />
               <button
                 class="icon close"
                 title="閉じる (⌘W)"

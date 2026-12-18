@@ -47,7 +47,7 @@ export function buildMenu(orbit: Orbit): void {
           label: 'タブを閉じる',
           accelerator: 'CmdOrCtrl+W',
           click: () => {
-            const id = M.currentView(orbit.state)
+            const id = orbit.activeViewId()
             // Apps stay; only temporary tabs close, like pinned tabs in Arc.
             if (id && orbit.state.tabs[id]) run({ type: 'closeTab', tabId: id })
           },
