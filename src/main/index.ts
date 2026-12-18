@@ -54,6 +54,11 @@ function selfTest(o: Orbit): void {
     if (what === 'settings') o.run({ type: 'openOverlay', mode: { kind: 'settings' } })
     if (what === 'space') o.run({ type: 'openOverlay', mode: { kind: 'editSpace', spaceId: o.state.activeSpaceId } })
     if (what === 'launch') { const id = Object.keys(o.state.apps)[0]; if (id) o.run({ type: 'selectView', viewId: id }) }
+    if (what === 'fly') {
+      const js = (code: string) => o.win.webContents.executeJavaScript(code).catch(() => {})
+      void js("document.querySelector('.sat-app')?.dispatchEvent(new MouseEvent('mouseenter'))")
+      setTimeout(() => void js("document.querySelector('.sat-app.hover')?.click()"), 2000)
+    }
     if (what === 'command') o.run({ type: 'openOverlay', mode: { kind: 'command', editUrl: false } })
     if (what === 'peek') {
       const id = o.activeViewId()

@@ -15,7 +15,7 @@ const PEEK_BAR = 36
 export const TOP_BAR = 40
 
 /** How long the launch animation plays before the page shows, and how long the page takes to grow in. */
-const LAUNCH_MS = 950
+const LAUNCH_MS = 1150
 const INTRO_MS = 420
 
 /** A pane part way through growing from the middle of the page area to its place. */
@@ -575,6 +575,8 @@ export class Orbit {
     switch (cmd.type) {
       case 'selectView': {
         if (this.home) {
+          // Only leave the Orbit screen for something that can actually be shown.
+          if (!s.apps[cmd.viewId] && !s.tabs[cmd.viewId]) break
           this.leaveHome()
           this.setState(M.selectView(s, cmd.viewId))
           break

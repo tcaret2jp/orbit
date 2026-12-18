@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'preact/hooks'
 import type { Command } from '../../shared/ipc'
 import type { AppDef, Settings, State, ViewInfo } from '../../shared/types'
 import { activeSpace, currentView, SIDEBAR_MAX, SIDEBAR_MIN } from '../../shared/model'
-import { Stage, starField } from './Stage'
+import { Flyer, Stage, starField, type Launch, type Satellite } from './Stage'
 import { Favicon, Icon } from './Icon'
 import { hostOf, orbit, useOrbit, type Snapshot } from './store'
 import './styles.css'
@@ -199,6 +199,7 @@ function Sidebar({ snap }: { snap: Snapshot }) {
   const appRow = (app: AppDef, index: number) => (
     <div
       key={app.id}
+      data-app={app.id}
       class={`row ${onClass(app.id)}`}
       title={app.name}
       onClick={() => send({ type: 'selectView', viewId: app.id })}
@@ -238,6 +239,7 @@ function Sidebar({ snap }: { snap: Snapshot }) {
             return (
               <div
                 key={id}
+                data-app={id}
                 class={`tile ${onClass(id)}`}
                 title={app.name}
                 onClick={() => send({ type: 'selectView', viewId: id })}
@@ -429,31 +431,97 @@ function Sky() {
   )
 }
 
+const MAX_SATELLITES = 12
+
+/** The apps that go round the planet: favorites, then the ones pinned in this space. */
+function satellitesOf(snap: Snapshot): Satellite[] {
+  const { state, runtime } = snap
+  const ids = [...state.favoriteIds, ...activeSpace(state).appIds.filter((id) => !state.favoriteIds.includes(id))]
+  // Up to 12 fit round the planet without crowding; the rest are a ⌘O away.
+  return ids
+    .filter((id) => state.apps[id])
+    .slice(0, MAX_SATELLITES)
+    .map((id) => ({ id, name: state.apps[id].name, favicon: runtime.views[id]?.favicon ?? state.apps[id].favicon, unread: runtime.views[id]?.unread ?? 0 }))
+}
+
 function Root() {
   const snap = useOrbit()
+  const [flyer, setFlyer] = useState<Launch>()
+  // Bumped to reset the Orbit screen if a launch does not go through.
+  const [stageKey, setStageKey] = useState(0)
+  const homeRef = useRef(true)
+  const [assembling, setAssembling] = useState(false)
+  const wasHome = useRef<boolean | undefined>(undefined)
+  const home = snap?.runtime.home ?? true
+  homeRef.current = home
+  // Leaving the Orbit screen: the deck (top bar, sidebar) assembles in 3D for a moment.
+  useEffect(() => {
+    if (wasHome.current && !home) {
+      setAssembling(true)
+      const t = window.setTimeout(() => setAssembling(false), 1900)
+      wasHome.current = home
+      return () => clearTimeout(t)
+    }
+    wasHome.current = home
+  }, [home])
   if (!snap) return null
   const space = activeSpace(snap.state)
   applyTheme(snap.state.settings.theme, space.color)
   const cosmos = snap.state.settings.theme === 'cosmos'
-  const { topBar, sidebarHidden } = snap.state.settings
-  const hasApps = Object.keys(snap.state.apps).length > 0
-  // Behind the pages there is the Orbit screen; it shows while nothing is open, and during the launch.
-  const showStage = snap.runtime.home || snap.runtime.launching || !currentView(snap.state)
-  const hint = hasApps ? 'アプリを選んで、出発。' : 'まずはアプリを追加（⌘N）'
+  const { topBar, sidebarHidden, sidebarWidth } = snap.state.settings
+  const satellites = satellitesOf(snap)
+  // The Orbit screen fills the window at first; after launch it shrinks into the page area, under the page.
+  const showStage = home || snap.runtime.launching || !currentView(snap.state)
+  const more = satellites.length >= MAX_SATELLITES ? ' ほかのアプリは ⌘O で。' : '（⌘O で探す）'
+  const hint = satellites.length
+    ? `アプリの衛星を選んで、出発。${more}`
+    : Object.keys(snap.state.apps).length
+      ? 'このスペースにはまだアプリがありません（⌘N で追加）'
+      : 'まずはアプリを追加（⌘N）'
+  const slot = {
+    top: `${topBar ? 40 : 8}px`,
+    left: `${sidebarHidden ? 8 : sidebarWidth}px`,
+    right: '8px',
+    bottom: '8px',
+  }
   return (
-    <div class="window">
+    <div class={`window ${home ? 'at-home' : ''} ${assembling ? 'assembling' : ''}`}>
       {cosmos && <Sky />}
-      {topBar && <TopBar snap={snap} />}
+      {!home && topBar && <TopBar snap={snap} />}
       <div class="below">
-        {sidebarHidden ? (
-          <div class="peek-edge" onMouseEnter={() => send({ type: 'toggleSidebar' })} title="サイドバーを出す" />
-        ) : (
-          <Sidebar snap={snap} />
-        )}
+        {!home &&
+          (sidebarHidden ? (
+            <div class="peek-edge" onMouseEnter={() => send({ type: 'toggleSidebar' })} title="サイドバーを出す" />
+          ) : (
+            <Sidebar snap={snap} />
+          ))}
         <div class={`stage-slot ${topBar ? '' : 'no-topbar'} ${sidebarHidden ? 'no-sidebar' : ''}`}>
-          {showStage ? <Stage launching={snap.runtime.launching} hint={hint} /> : <div class="page-frame" />}
+          {!showStage && !home && <div class="page-frame" />}
         </div>
       </div>
+      {showStage && (
+        <div class={`stage-layer ${home ? 'full' : ''}`} style={home ? undefined : slot}>
+          <Stage
+            key={stageKey}
+            satellites={satellites}
+            launching={snap.runtime.launching}
+            hint={hint}
+            onLaunch={(l) => {
+              // No flight when there is no sidebar to land in, or when motion is turned down.
+              const fly = !sidebarHidden && !matchMedia('(prefers-reduced-motion: reduce)').matches
+              if (fly) setFlyer(l)
+              send({ type: 'selectView', viewId: l.id })
+              // If the app could not be opened, put the Orbit screen back as it was.
+              window.setTimeout(() => {
+                if (!homeRef.current) return
+                setFlyer(undefined)
+                setStageKey((k) => k + 1)
+              }, 1500)
+            }}
+          />
+        </div>
+      )}
+      {flyer && <Flyer key={flyer.id} launch={flyer} onDone={() => setFlyer(undefined)} />}
     </div>
   )
 }

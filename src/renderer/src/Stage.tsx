@@ -1,5 +1,8 @@
-// The Orbit screen a new window opens on: a planet with satellites going round it, drifting through stars.
-// When you open an app it launches: the stars stretch past, the planet rushes in, and the page grows out of the light.
+// The Orbit screen a new window opens on. Each satellite going round the planet is one of your apps:
+// point at one and it comes forward with its icon and name; click it and it flies off to its place in the
+// sidebar while the deck (sidebar and top bar) assembles around the page.
+import { useEffect, useRef, useState } from 'preact/hooks'
+import { Favicon } from './Icon'
 
 /** Star fields drawn as box-shadows, tiled two across and two down so the field can drift sideways forever. */
 export function starField(count: number, size: number, seed: number): string {
@@ -26,50 +29,159 @@ const FAR = starField(140, 0, 7)
 const MID = starField(60, 0.5, 31)
 const NEAR = starField(22, 1, 97)
 
-interface OrbitDef {
-  rx: number
-  ry: number
-  tilt: number
-  /** Seconds per turn. */
-  dur: number
+export interface Satellite {
+  id: string
+  name: string
+  favicon?: string
+  unread: number
+}
+
+/** Where a satellite was when you clicked it, so it can fly from there. */
+export interface Launch {
+  id: string
+  name: string
+  favicon?: string
+  x: number
+  y: number
+}
+
+interface Ring {
+  /** Radius across, as a share of the system's size. */
   r: number
+  tilt: number
+  /** Seconds per turn: slow enough to point at. */
+  period: number
   color: string
-  /** Where on the orbit the satellite starts, as a fraction of a turn. */
-  phase: number
 }
 
-const ORBITS: OrbitDef[] = [
-  { rx: 96, ry: 26, tilt: -14, dur: 7, r: 3.2, color: '#ffe7a8', phase: 0.1 },
-  { rx: 140, ry: 40, tilt: 9, dur: 12, r: 4.2, color: '#9fe3ff', phase: 0.55 },
-  { rx: 186, ry: 56, tilt: -24, dur: 19, r: 3.6, color: '#ffb3d1', phase: 0.3 },
+const RINGS: Ring[] = [
+  { r: 0.2, tilt: -12, period: 46, color: '#ffe7a8' },
+  { r: 0.3, tilt: 8, period: 70, color: '#9fe3ff' },
+  { r: 0.4, tilt: -20, period: 96, color: '#ffb3d1' },
 ]
+const FLAT = 0.3
+const DEG = Math.PI / 180
 
-/** One orbit: the half behind the planet is drawn before it, the half in front after it. */
-function OrbitHalf({ o, i, side }: { o: OrbitDef; i: number; side: 'back' | 'front' }) {
-  const path = `M ${o.rx},0 A ${o.rx},${o.ry} 0 1,1 ${-o.rx},0 A ${o.rx},${o.ry} 0 1,1 ${o.rx},0`
-  const clip = `url(#orbit-${side})`
-  return (
-    <g transform={`rotate(${o.tilt})`}>
-      <ellipse class={`ring ${side}`} rx={o.rx} ry={o.ry} clip-path={clip} />
-      <g clip-path={clip}>
-        <circle class="sat-glow" r={o.r * 3.2} fill={o.color}>
-          <animateMotion dur={`${o.dur}s`} begin={`${-o.phase * o.dur}s`} repeatCount="indefinite" {...({ path } as object)} />
-        </circle>
-        <circle class="sat" r={o.r} fill={o.color}>
-          <animateMotion dur={`${o.dur}s`} begin={`${-o.phase * o.dur}s`} repeatCount="indefinite" {...({ path } as object)} />
-        </circle>
-      </g>
-      {side === 'front' && i === 1 && (
-        // A faint trail that sweeps round behind the brightest satellite.
-        <ellipse class="trail" rx={o.rx} ry={o.ry} clip-path={clip} style={{ animationDuration: `${o.dur}s` }} />
-      )}
-    </g>
-  )
+/** Spread the apps over the rings, evenly spaced on each, inner ring first. */
+function placeSatellites(count: number): { ring: number; phase: number }[] {
+  const perRing = RINGS.map(() => 0)
+  for (let i = 0; i < count; i++) perRing[i % RINGS.length]++
+  const seen = RINGS.map(() => 0)
+  return Array.from({ length: count }, (_, i) => {
+    const ring = i % RINGS.length
+    const phase = (seen[ring]++ / perRing[ring] + ring * 0.17) % 1
+    return { ring, phase }
+  })
 }
 
-export function Stage({ launching, hint }: { launching: boolean; hint: string }) {
+/** Half an orbit: the back half (top of the ellipse) is drawn behind the planet, the front half over it. */
+function ringPath(rx: number, ry: number, half: 'back' | 'front'): string {
+  return half === 'front' ? `M ${rx},0 A ${rx},${ry} 0 0,1 ${-rx},0` : `M ${-rx},0 A ${rx},${ry} 0 0,1 ${rx},0`
+}
+
+export function Stage({
+  satellites,
+  launching,
+  hint,
+  onLaunch,
+}: {
+  satellites: Satellite[]
+  launching: boolean
+  hint: string
+  onLaunch?: (l: Launch) => void
+}) {
+  const root = useRef<HTMLDivElement>(null)
+  const [size, setSize] = useState({ w: 800, h: 600 })
+  const [hover, setHover] = useState<string>()
+  const [chosen, setChosen] = useState<string>()
+  const els = useRef(new Map<string, HTMLButtonElement>())
+  // Each satellite's angle; the one under the pointer stops where it is.
+  const angles = useRef(new Map<string, number>())
+  const hoverRef = useRef<string | undefined>(undefined)
+  hoverRef.current = hover
+
+  useEffect(() => {
+    const el = root.current
+    if (!el) return
+    const ro = new ResizeObserver(() => setSize({ w: el.clientWidth, h: el.clientHeight }))
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+
+  const cx = size.w / 2
+  const cy = size.h * 0.44
+  const S = Math.min(size.w, size.h * 1.9)
+  const planetR = Math.max(30, S * 0.08)
+  const slots = placeSatellites(satellites.length)
+  const key = satellites.map((s) => s.id).join(',')
+
+  // Move the satellites every frame. Done by hand (not CSS) so one can stop under the pointer
+  // and each knows whether it is in front of the planet or behind it.
+  useEffect(() => {
+    const live = new Set(satellites.map((s) => s.id))
+    for (const id of [...angles.current.keys()]) if (!live.has(id)) angles.current.delete(id)
+    if (!satellites.length) return
+    // With "reduce motion" on, and during the launch, the satellites hold still (placed once per change).
+    const still = launching || matchMedia('(prefers-reduced-motion: reduce)').matches
+    let frame = 0
+    let last = performance.now()
+    const tick = (now: number) => {
+      const dt = Math.min(0.05, (now - last) / 1000)
+      last = now
+      satellites.forEach((sat, i) => {
+        const el = els.current.get(sat.id)
+        const slot = slots[i]
+        if (!el || !slot) return
+        const ring = RINGS[slot.ring]
+        let a = angles.current.get(sat.id) ?? (slot.phase + 0.25) * Math.PI * 2
+        if (hoverRef.current !== sat.id && !still) a += (dt / ring.period) * Math.PI * 2
+        angles.current.set(sat.id, a)
+        const rx = ring.r * S
+        const ry = rx * FLAT
+        const t = ring.tilt * DEG
+        const lx = rx * Math.cos(a)
+        const ly = ry * Math.sin(a)
+        const x = cx + lx * Math.cos(t) - ly * Math.sin(t)
+        const y = cy + lx * Math.sin(t) + ly * Math.cos(t)
+        const near = (Math.sin(a) + 1) / 2 // 1 = nearest you, 0 = far side
+        el.style.setProperty('--x', `${x.toFixed(1)}px`)
+        el.style.setProperty('--y', `${y.toFixed(1)}px`)
+        el.style.setProperty('--depth', (0.7 + 0.3 * near).toFixed(3))
+        el.style.zIndex = near > 0.5 ? '6' : '2'
+        el.style.setProperty('--fade', (0.5 + 0.5 * near).toFixed(2))
+      })
+      if (!still) frame = requestAnimationFrame(tick)
+    }
+    frame = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(frame)
+  }, [key, launching, cx, cy, S])
+
+  const hoverRing = hover ? slots[satellites.findIndex((s) => s.id === hover)]?.ring : undefined
+  const rings = (half: 'back' | 'front') => (
+    <svg class={`rings ${half}`} width={size.w} height={size.h} aria-hidden="true">
+      {RINGS.map((ring, i) => {
+        const rx = ring.r * S
+        const lit = hoverRing === i
+        return (
+          <g key={i} transform={`translate(${cx} ${cy}) rotate(${ring.tilt})`}>
+            <path class={`ring ${half} ${lit ? 'lit' : ''}`} d={ringPath(rx, rx * FLAT, half)} style={lit ? { stroke: ring.color } : undefined} />
+          </g>
+        )
+      })}
+    </svg>
+  )
+
+  const launch = (sat: Satellite, el: HTMLElement) => {
+    if (chosen || launching) return
+    const body = el.querySelector('.sat-body') ?? el
+    const r = body.getBoundingClientRect()
+    setChosen(sat.id)
+    onLaunch?.({ id: sat.id, name: sat.name, favicon: sat.favicon, x: r.left + r.width / 2, y: r.top + r.height / 2 })
+  }
+
   return (
-    <div class={`stage ${launching ? 'launching' : ''}`}>
+    <div ref={root} class={`stage ${launching ? 'launching' : ''} ${hover ? 'pointing' : ''}`}>
+      <div class="stage-drag" />
       <div class="starfield">
         <div class="stars far" style={{ boxShadow: FAR }} />
         <div class="stars mid" style={{ boxShadow: MID }} />
@@ -77,50 +189,42 @@ export function Stage({ launching, hint }: { launching: boolean; hint: string })
       </div>
       <div class="nebula" />
       <div class="shooting" />
+
       <div class="system">
-        <svg viewBox="-220 -150 440 300" aria-hidden="true">
-          <defs>
-            <clipPath id="orbit-back">
-              <rect x={-400} y={-400} width={800} height={400} />
-            </clipPath>
-            <clipPath id="orbit-front">
-              <rect x={-400} y={0} width={800} height={400} />
-            </clipPath>
-            <radialGradient id="planet-fill" cx="35%" cy="30%" r="75%">
-              <stop offset="0%" stop-color="#b9c7ff" />
-              <stop offset="45%" stop-color="#5a5fd6" />
-              <stop offset="100%" stop-color="#16123f" />
-            </radialGradient>
-            <radialGradient id="planet-air" r="50%">
-              <stop offset="70%" stop-color="#8f9bff" stop-opacity="0.35" />
-              <stop offset="100%" stop-color="#8f9bff" stop-opacity="0" />
-            </radialGradient>
-            <linearGradient id="planet-bands" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0" stop-color="#fff" stop-opacity="0" />
-              <stop offset="0.42" stop-color="#fff" stop-opacity="0.10" />
-              <stop offset="0.5" stop-color="#fff" stop-opacity="0" />
-              <stop offset="0.62" stop-color="#fff" stop-opacity="0.08" />
-              <stop offset="1" stop-color="#fff" stop-opacity="0" />
-            </linearGradient>
-            <clipPath id="planet-clip">
-              <circle r={46} />
-            </clipPath>
-          </defs>
-          {ORBITS.map((o, i) => (
-            <OrbitHalf key={`b${i}`} o={o} i={i} side="back" />
-          ))}
-          <circle class="air" r={68} fill="url(#planet-air)" />
-          <g class="planet">
-            <circle r={46} fill="url(#planet-fill)" />
-            <g clip-path="url(#planet-clip)">
-              <rect class="bands" x={-92} y={-46} width={184} height={92} fill="url(#planet-bands)" />
-            </g>
-          </g>
-          {ORBITS.map((o, i) => (
-            <OrbitHalf key={`f${i}`} o={o} i={i} side="front" />
-          ))}
-        </svg>
+        {rings('back')}
+        <div class="planet-wrap" style={{ left: `${cx}px`, top: `${cy}px`, width: `${planetR * 2}px`, height: `${planetR * 2}px` }}>
+          <div class="planet-air" />
+          <div class="planet-body">
+            <div class="planet-bands" />
+          </div>
+        </div>
+        {rings('front')}
+        {satellites.map((sat, i) => (
+          <button
+            type="button"
+            key={sat.id}
+            ref={(el) => {
+              if (el) els.current.set(sat.id, el)
+              else els.current.delete(sat.id)
+            }}
+            aria-label={`${sat.name} を開く`}
+            class={`sat-app ${hover === sat.id ? 'hover' : ''} ${chosen === sat.id ? 'chosen' : ''}`}
+            onMouseEnter={() => setHover(sat.id)}
+            onMouseLeave={() => setHover((h) => (h === sat.id ? undefined : h))}
+            // Tab reaches the satellites too; the focused one stops and comes forward like under the pointer.
+            onFocus={() => setHover(sat.id)}
+            onBlur={() => setHover((h) => (h === sat.id ? undefined : h))}
+            onClick={(e) => launch(sat, e.currentTarget as HTMLElement)}
+          >
+            <div class="sat-body" style={{ animationDelay: `${0.5 + i * 0.07}s` }}>
+              <Favicon src={sat.favicon} label={sat.name} size={20} />
+              {sat.unread > 0 && <span class="sat-unread" />}
+            </div>
+            <div class="sat-label">{sat.name}</div>
+          </button>
+        ))}
       </div>
+
       <div class="wordmark">
         {'Orbit'.split('').map((ch, i) => (
           <span key={i} style={{ animationDelay: `${0.15 + i * 0.08}s` }}>
@@ -132,4 +236,76 @@ export function Stage({ launching, hint }: { launching: boolean; hint: string })
       <div class="flash" />
     </div>
   )
+}
+
+/**
+ * The satellite you picked, flying from the Orbit screen to its icon in the sidebar.
+ * The sidebar is still assembling (rotating in), so the target is measured from layout, not from its transform.
+ */
+export function Flyer({ launch, onDone }: { launch: Launch; onDone: () => void }) {
+  const el = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    let frame = 0
+    let tries = 0
+    let timer: number | undefined
+    let anim: Animation | undefined
+    const find = () => {
+      const me = el.current
+      if (!me) return
+      const target = document.querySelector<HTMLElement>(`[data-app="${CSS.escape(launch.id)}"] .favicon`)
+      if (!target && tries++ < 40) {
+        frame = requestAnimationFrame(find)
+        return
+      }
+      // A pinned app further down the list is scrolled into view first, so the satellite lands where you can see it.
+      target?.closest('[data-app]')?.scrollIntoView({ block: 'nearest' })
+      const end = target ? layoutCenter(target) : { x: 40, y: 140 }
+      const dx = end.x - launch.x
+      const dy = end.y - launch.y
+      const lift = Math.min(180, Math.hypot(dx, dy) * 0.4)
+      anim = me.animate(
+        [
+          { transform: 'translate(-50%, -50%) scale(1.6)' },
+          { transform: `translate(calc(-50% + ${dx * 0.4}px), calc(-50% + ${dy * 0.4 - lift}px)) scale(1.35) rotate(-10deg)`, offset: 0.42 },
+          { transform: `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px)) scale(0.62) rotate(0deg)` },
+        ],
+        { duration: 950, easing: 'cubic-bezier(0.5, 0, 0.25, 1)', fill: 'forwards' },
+      )
+      anim.onfinish = () => {
+        me.classList.add('landed')
+        timer = window.setTimeout(onDone, 280)
+      }
+    }
+    frame = requestAnimationFrame(find)
+    return () => {
+      cancelAnimationFrame(frame)
+      clearTimeout(timer)
+      anim?.cancel()
+    }
+  }, [launch.id])
+  return (
+    <div ref={el} class="flyer" style={{ left: `${launch.x}px`, top: `${launch.y}px` }}>
+      <div class="sat-body">
+        <Favicon src={launch.favicon} label={launch.name} size={20} />
+      </div>
+    </div>
+  )
+}
+
+/** An element's centre in the window, ignoring CSS transforms (offset positions are layout-only). */
+function layoutCenter(target: HTMLElement): { x: number; y: number } {
+  let x = target.offsetWidth / 2
+  let y = target.offsetHeight / 2
+  let node: HTMLElement | null = target
+  while (node) {
+    x += node.offsetLeft
+    y += node.offsetTop
+    const parent = node.offsetParent as HTMLElement | null
+    if (parent) {
+      x -= parent.scrollLeft
+      y -= parent.scrollTop
+    }
+    node = parent
+  }
+  return { x, y }
 }
