@@ -23,6 +23,17 @@ export function defaultState(): State {
 }
 
 /** Fill in anything missing from a state file written by an older or broken version. */
+/** The same apps and spaces with every temp tab (and Split View) gone: what a new window starts with. */
+export function withoutTabs(state: State): State {
+  const gone = (id: string | undefined) => !!id && !!state.tabs[id]
+  const activeView = Object.fromEntries(Object.entries(state.activeView).filter(([, id]) => !gone(id)))
+  // Split View is part of how the last window was arranged, so it does not come back either.
+  return { ...state, tabs: {}, spaces: state.spaces.map((s) => ({ ...s, tabIds: [] })), activeView, splitView: {} }
+}
+
+export const SIDEBAR_MIN = 180
+export const SIDEBAR_MAX = 440
+
 /** Apply a settings change from the UI, keeping only known keys with values of the right kind. */
 export function patchSettings(current: Settings, patch: Partial<Settings>): Settings {
   const next = { ...current }
@@ -31,7 +42,7 @@ export function patchSettings(current: Settings, patch: Partial<Settings>): Sett
   if (typeof patch.sidebarHidden === 'boolean') next.sidebarHidden = patch.sidebarHidden
   if (typeof patch.topBar === 'boolean') next.topBar = patch.topBar
   if (typeof patch.sidebarWidth === 'number' && Number.isFinite(patch.sidebarWidth)) {
-    next.sidebarWidth = Math.min(360, Math.max(200, Math.round(patch.sidebarWidth)))
+    next.sidebarWidth = Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, Math.round(patch.sidebarWidth)))
   }
   return next
 }

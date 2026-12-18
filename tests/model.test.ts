@@ -205,7 +205,19 @@ describe('settings', () => {
     expect(s.topBar).toBe(true)
     const bad = { topBar: 'yes', sidebarWidth: 9999, badgeStyle: 'huge', extra: 1 } as unknown as Partial<typeof s>
     const next = M.patchSettings(s, bad)
-    expect(next).toEqual({ ...s, sidebarWidth: 360 })
+    expect(next).toEqual({ ...s, sidebarWidth: 440 })
     expect(M.patchSettings(s, { topBar: false }).topBar).toBe(false)
+  })
+})
+
+describe('new window', () => {
+  it('starts without the temp tabs of the last one', () => {
+    const added = M.addApp(M.defaultState(), { name: 'A', url: 'https://a.example' })
+    const { state, id } = M.addTab(added.state, { appId: added.id, url: 'https://a.example/x', select: true })
+    const fresh = M.withoutTabs(state)
+    expect(fresh.tabs).toEqual({})
+    expect(fresh.spaces.every((sp) => sp.tabIds.length === 0)).toBe(true)
+    expect(Object.values(fresh.activeView)).not.toContain(id)
+    expect(fresh.apps).toEqual(state.apps)
   })
 })

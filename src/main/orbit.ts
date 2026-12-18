@@ -14,6 +14,24 @@ const PEEK_BAR = 36
 /** Height of the toolbar across the top of the window, when it is shown. */
 export const TOP_BAR = 40
 
+/** How long the launch animation plays before the page shows, and how long the page takes to grow in. */
+const LAUNCH_MS = 950
+const INTRO_MS = 420
+
+/** A pane part way through growing from the middle of the page area to its place. */
+function growing(rect: Rect, area: Rect, t: number): Rect {
+  const e = 1 - Math.pow(1 - t, 3)
+  const s = 0.82 + 0.18 * e
+  const cx = area.x + area.width / 2
+  const cy = area.y + area.height / 2 + (1 - e) * 28
+  return {
+    x: Math.round(cx + (rect.x - cx) * s),
+    y: Math.round(cy + (rect.y - area.y - area.height / 2) * s),
+    width: Math.max(1, Math.round(rect.width * s)),
+    height: Math.max(1, Math.round(rect.height * s)),
+  }
+}
+
 /** Keeps the macOS window buttons centred in whichever bar holds them. */
 function trafficLights(topBar: boolean): { x: number; y: number } {
   return topBar ? { x: 16, y: 13 } : { x: 16, y: 17 }
@@ -46,6 +64,14 @@ export class Orbit {
   /** The view shown before the current one, per space; Split View opens it in the other pane. */
   private previousView = new Map<string, string>()
   private peek: { view: WebContentsView; appId: string } | undefined
+  /** A new window starts at the Orbit screen; the first app you open leaves it. */
+  private home = true
+  /** True while the launch animation plays, between leaving the Orbit screen and showing the page. */
+  private launching = false
+  private launchTimer: NodeJS.Timeout | undefined
+  /** 0..1 while a page grows into place after launch; undefined when it is in place. */
+  private intro: number | undefined
+  private introTimer: NodeJS.Timeout | undefined
   private runtimeTimer: NodeJS.Timeout | undefined
   /** Called for every new page view, so features (notifications, extensions) can hook in. */
   readonly viewHooks: ((viewId: string, view: WebContentsView, partition: string) => void)[] = []
@@ -88,6 +114,8 @@ export class Orbit {
     })
     this.win.on('closed', () => this.dispose())
     this.registerIpc()
+    // A new window does not bring back the temp tabs of the last one.
+    this.store.set(M.withoutTabs(this.state))
 
   }
 
@@ -133,6 +161,8 @@ export class Orbit {
     for (const hook of this.disposeHooks) hook()
     this.flush()
     clearTimeout(this.runtimeTimer)
+    clearTimeout(this.launchTimer)
+    clearInterval(this.introTimer)
     this.closePeek()
     for (const view of this.views.values()) if (!view.webContents.isDestroyed()) view.webContents.close()
     this.views.clear()
@@ -149,6 +179,7 @@ export class Orbit {
   }
 
   isVisible(viewId: string): boolean {
+    if (this.home || this.launching) return false
     return M.currentView(this.state) === viewId || this.state.splitView[this.state.activeSpaceId] === viewId
   }
 
@@ -288,7 +319,7 @@ export class Orbit {
   show(): void {
     const current = M.currentView(this.state)
     const split = this.state.splitView[this.state.activeSpaceId]
-    const visible = [current, split && split !== current ? split : undefined].filter((x): x is string => !!x)
+    const visible = this.home || this.launching ? [] : [current, split && split !== current ? split : undefined].filter((x): x is string => !!x)
     for (const [id, view] of this.views) if (!visible.includes(id)) this.win.contentView.removeChildView(view)
     for (const id of visible) {
       const view = this.ensureView(id)
@@ -319,12 +350,13 @@ export class Orbit {
     const split = this.state.splitView[this.state.activeSpaceId]
     const a = current ? this.views.get(current) : undefined
     const b = split && split !== current ? this.views.get(split) : undefined
+    const place = (rect: Rect) => (this.intro === undefined ? rect : growing(rect, r, this.intro))
     if (a && b) {
       const half = Math.floor((r.width - PAD) / 2)
-      a.setBounds({ ...r, width: half })
-      b.setBounds({ ...r, x: r.x + half + PAD, width: r.width - half - PAD })
+      a.setBounds(place({ ...r, width: half }))
+      b.setBounds(place({ ...r, x: r.x + half + PAD, width: r.width - half - PAD }))
     } else if (a) {
-      a.setBounds(r)
+      a.setBounds(place(r))
     }
     const [w, h] = this.win.getContentSize()
     this.overlayView.setBounds({ x: 0, y: 0, width: w, height: h })
@@ -349,6 +381,7 @@ export class Orbit {
 
   /** The view that back, reload and the URL field act on: the focused pane in Split View. */
   activeViewId(): string | undefined {
+    if (this.home || this.launching) return undefined
     if (this.focusedView && this.isVisible(this.focusedView) && this.views.has(this.focusedView)) return this.focusedView
     return M.currentView(this.state)
   }
@@ -420,6 +453,7 @@ export class Orbit {
   /** Add a temp tab for a URL in an app's login. */
   openTab(appId: string, url: string, select = true): string | undefined {
     if (!M.isWebUrl(url)) return undefined
+    if (select) this.leaveHome()
     const { state, id } = M.addTab(this.state, { appId, url, select })
     this.setState(state)
     this.ensureView(id)
@@ -460,6 +494,8 @@ export class Orbit {
       focusedViewId: current,
       platform: process.platform,
       extensionsVersion: this.extensionsVersion,
+      home: this.home,
+      launching: this.launching,
     }
   }
 
@@ -537,6 +573,11 @@ export class Orbit {
     const s = this.state
     switch (cmd.type) {
       case 'selectView': {
+        if (this.home) {
+          this.leaveHome()
+          this.setState(M.selectView(s, cmd.viewId))
+          break
+        }
         const current = M.currentView(s)
         const app = s.apps[cmd.viewId]
         // Clicking the app you are on takes it back home once you have left its site (Arc does this).
@@ -581,6 +622,8 @@ export class Orbit {
         if (!M.isWebUrl(M.normalizeUrl(cmd.url))) return
         const { state, id } = M.addApp(s, { name: cmd.name, url: cmd.url, spaceId: cmd.spaceId, favorite: cmd.favorite })
         this.closeOverlay()
+        // A new app in this space opens straight away, leaving the Orbit screen.
+        if (M.currentView(state) === id) this.leaveHome()
         this.setState(state)
         this.ensureView(id)
         break
@@ -619,9 +662,25 @@ export class Orbit {
         this.closeOverlay()
         this.navigate(cmd.url)
         break
-      case 'settings':
-        this.setState({ ...s, settings: M.patchSettings(s.settings, cmd.patch) })
+      case 'settings': {
+        const next = M.patchSettings(s.settings, cmd.patch)
+        const changed = (Object.keys(next) as (keyof typeof next)[]).filter((k) => next[k] !== s.settings[k])
+        if (!changed.length) break
+        if (changed.length === 1 && changed[0] === 'sidebarWidth') {
+          // Dragging the sidebar edge: only the page bounds move, so skip re-showing the views.
+          this.setState({ ...s, settings: next }, false)
+          this.layout()
+        } else {
+          this.setState({ ...s, settings: next })
+        }
         break
+      }
+      case 'copyUrl': {
+        const id = this.activeViewId()
+        const url = id ? this.info.get(id)?.url || s.apps[id]?.url || s.tabs[id]?.url : undefined
+        if (url) clipboard.writeText(url)
+        break
+      }
       case 'emojiPanel':
         if (app.isEmojiPanelSupported()) app.showEmojiPanel()
         break
@@ -636,6 +695,7 @@ export class Orbit {
   /** Commands handled by optional features (peek, split, extensions). */
   extraCommands: (cmd: Command) => void = (cmd) => {
     if (cmd.type === 'toggleSplit') {
+      this.leaveHome()
       this.setState(M.toggleSplit(this.state, this.previousView.get(this.state.activeSpaceId)))
     } else if (cmd.type === 'peekToTab' && this.peek) {
       // Like Biscuit, the page reloads as a tab; what was typed in the peek is not carried over.
@@ -647,7 +707,35 @@ export class Orbit {
   }
 
   /** Switch to a view, changing space if it lives in another one. */
+  /**
+   * Leave the Orbit screen: the renderer plays the launch, then the page grows into place.
+   * Call before selecting the view.
+   */
+  leaveHome(): void {
+    if (!this.home) return
+    this.home = false
+    this.launching = true
+    this.scheduleRuntime()
+    clearTimeout(this.launchTimer)
+    this.launchTimer = setTimeout(() => {
+      this.launching = false
+      if (this.disposed) return
+      this.intro = 0
+      this.show()
+      const start = Date.now()
+      clearInterval(this.introTimer)
+      this.introTimer = setInterval(() => {
+        const t = Math.min(1, (Date.now() - start) / INTRO_MS)
+        this.intro = t >= 1 ? undefined : t
+        if (this.disposed) return clearInterval(this.introTimer)
+        this.layout()
+        if (t >= 1) clearInterval(this.introTimer)
+      }, 16)
+    }, LAUNCH_MS)
+  }
+
   goToView(viewId: string): void {
+    this.leaveHome()
     let s = this.state
     if (!M.viewsInSpace(s, M.activeSpace(s)).includes(viewId)) {
       const home = s.spaces.find((sp) => sp.appIds.includes(viewId) || sp.tabIds.includes(viewId))
@@ -659,8 +747,17 @@ export class Orbit {
   /** Open a URL in the current view, keeping its login. */
   private navigate(input: string): void {
     const url = M.normalizeUrl(input)
-    const wc = this.currentWebContents()
-    if (wc && M.isWebUrl(url)) void wc.loadURL(url)
+    if (!M.isWebUrl(url)) return
+    if (this.home) {
+      // ⌘L on the Orbit screen: open the space's app and go there with its login.
+      const target = M.currentView(this.state)
+      if (!target) return
+      this.leaveHome()
+      this.setState(M.selectView(this.state, target))
+      void this.ensureView(target)?.webContents.loadURL(url)
+      return
+    }
+    void this.currentWebContents()?.loadURL(url)
   }
 
   private move(s: State, list: 'favorites' | 'pinned' | 'tabs', id: string, index: number): State {

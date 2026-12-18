@@ -1,9 +1,10 @@
 // The sidebar, laid out like Arc: controls, URL, favorites, the space's pinned apps, temp tabs, space switcher.
 import { render } from 'preact'
-import { useRef, useState } from 'preact/hooks'
+import { useEffect, useRef, useState } from 'preact/hooks'
 import type { Command } from '../../shared/ipc'
 import type { AppDef, Settings, State, ViewInfo } from '../../shared/types'
-import { activeSpace, currentView } from '../../shared/model'
+import { activeSpace, currentView, SIDEBAR_MAX, SIDEBAR_MIN } from '../../shared/model'
+import { Stage } from './Stage'
 import { Favicon, Icon } from './Icon'
 import { hostOf, orbit, useOrbit, type Snapshot } from './store'
 import './styles.css'
@@ -48,6 +49,13 @@ function focusedOf(snap: Snapshot): string | undefined {
   return snap.runtime.focusedViewId ?? currentView(snap.state)
 }
 
+/** The URL the URL field shows; '' on the Orbit screen or before anything loads. */
+function urlOf(snap: Snapshot): string {
+  const id = focusedOf(snap)
+  if (!id || snap.runtime.home) return ''
+  return snap.runtime.views[id]?.url || snap.state.apps[id]?.url || snap.state.tabs[id]?.url || ''
+}
+
 function SidebarToggle() {
   return (
     <button class="icon" title="サイドバーを隠す・出す (⌘S)" onClick={() => send({ type: 'toggleSidebar' })}>
@@ -84,11 +92,35 @@ function UrlButton({ snap }: { snap: Snapshot }) {
   const { state, runtime } = snap
   const focused = focusedOf(snap)
   const cur = focused ? runtime.views[focused] : undefined
-  const url = focused ? (cur?.url ?? state.apps[focused]?.url ?? state.tabs[focused]?.url) : undefined
+  const url = urlOf(snap)
   return (
     <button class="url" title="URL を変える (⌘L)" onClick={() => send({ type: 'openOverlay', mode: { kind: 'command', editUrl: true } })}>
       {cur?.loading ? <span class="spinner" /> : null}
       <span class="label">{hostOf(url) || 'アプリを選ぶ'}</span>
+    </button>
+  )
+}
+
+/** 🔗 next to the URL: copies it, and says so for a moment. */
+function CopyUrl({ snap }: { snap: Snapshot }) {
+  const [copied, setCopied] = useState(false)
+  const timer = useRef<number | undefined>(undefined)
+  useEffect(() => () => clearTimeout(timer.current), [])
+  const disabled = !urlOf(snap)
+  return (
+    <button
+      class={`icon copy-url ${copied ? 'copied' : ''}`}
+      title="URL をコピー"
+      disabled={disabled}
+      onClick={() => {
+        send({ type: 'copyUrl' })
+        setCopied(true)
+        clearTimeout(timer.current)
+        timer.current = window.setTimeout(() => setCopied(false), 1400)
+      }}
+    >
+      <span class="emoji">{copied ? '✓' : '🔗'}</span>
+      {copied && <span class="copied-tip">コピーしました</span>}
     </button>
   )
 }
@@ -122,6 +154,7 @@ function TopBar({ snap }: { snap: Snapshot }) {
         <NavButtons cur={cur} />
       </div>
       <div class="windowbar-center">
+        <CopyUrl snap={snap} />
         <UrlButton snap={snap} />
         <Extensions snap={snap} />
       </div>
@@ -142,7 +175,8 @@ function Sidebar({ snap }: { snap: Snapshot }) {
   // The URL field and back/forward follow the focused pane in Split View.
   const focused = runtime.focusedViewId ?? current
   const info = (id: string): ViewInfo | undefined => runtime.views[id]
-  const onClass = (id: string) => (current === id ? 'on' : split === id ? 'on split' : '')
+  // On the Orbit screen nothing is open yet, so nothing is lit.
+  const onClass = (id: string) => (runtime.home ? '' : current === id ? 'on' : split === id ? 'on split' : '')
   const pinned = space.appIds.filter((id) => !state.favoriteIds.includes(id))
   const isMac = runtime.platform === 'darwin'
   const cur = focused ? info(focused) : undefined
@@ -292,7 +326,56 @@ function Sidebar({ snap }: { snap: Snapshot }) {
       </div>
 
       <SpaceBar state={state} />
+      <Resizer width={state.settings.sidebarWidth} />
     </div>
+  )
+}
+
+/** The sidebar's right edge: drag to change its width, double-click to put it back. */
+function Resizer({ width }: { width: number }) {
+  const drag = useRef<{ pointer: number; x: number; w: number; frame?: number; next?: number } | undefined>(undefined)
+  const [active, setActive] = useState(false)
+  const apply = (w: number) => send({ type: 'settings', patch: { sidebarWidth: w } })
+  const end = (el?: HTMLElement) => {
+    const d = drag.current
+    if (!d) return
+    drag.current = undefined
+    setActive(false)
+    if (d.frame !== undefined) cancelAnimationFrame(d.frame)
+    if (el?.hasPointerCapture(d.pointer)) el.releasePointerCapture(d.pointer)
+    if (d.next !== undefined) apply(d.next)
+  }
+  useEffect(() => () => end(), [])
+  return (
+    <div
+      class={`resizer ${active ? 'on' : ''}`}
+      title="ドラッグで幅を変える（ダブルクリックで元に戻す）"
+      onPointerDown={(e) => {
+        if (e.button !== 0 || drag.current) return
+        e.preventDefault()
+        ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+        drag.current = { pointer: e.pointerId, x: e.clientX, w: width }
+        setActive(true)
+      }}
+      onPointerMove={(e) => {
+        const d = drag.current
+        if (!d || e.pointerId !== d.pointer) return
+        d.next = Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, Math.round(d.w + e.clientX - d.x)))
+        // One update per frame: each one moves the page views too.
+        if (d.frame === undefined) {
+          d.frame = requestAnimationFrame(() => {
+            const cur = drag.current
+            if (!cur) return
+            cur.frame = undefined
+            if (cur.next !== undefined) apply(cur.next)
+          })
+        }
+      }}
+      onPointerUp={(e) => e.pointerId === drag.current?.pointer && end(e.currentTarget as HTMLElement)}
+      onPointerCancel={(e) => e.pointerId === drag.current?.pointer && end(e.currentTarget as HTMLElement)}
+      onLostPointerCapture={(e) => e.pointerId === drag.current?.pointer && end(e.currentTarget as HTMLElement)}
+      onDblClick={() => apply(240)}
+    />
   )
 }
 
@@ -326,6 +409,10 @@ function Root() {
   const space = activeSpace(snap.state)
   document.body.style.background = space.color
   const { topBar, sidebarHidden } = snap.state.settings
+  const hasApps = Object.keys(snap.state.apps).length > 0
+  // Behind the pages there is the Orbit screen; it shows while nothing is open, and during the launch.
+  const showStage = snap.runtime.home || snap.runtime.launching || !currentView(snap.state)
+  const hint = hasApps ? 'アプリを選んで、出発。' : 'まずはアプリを追加（⌘N）'
   return (
     <div class="window">
       {topBar && <TopBar snap={snap} />}
@@ -334,6 +421,11 @@ function Root() {
           <div class="peek-edge" onMouseEnter={() => send({ type: 'toggleSidebar' })} title="サイドバーを出す" />
         ) : (
           <Sidebar snap={snap} />
+        )}
+        {showStage && (
+          <div class={`stage-slot ${topBar ? '' : 'no-topbar'} ${sidebarHidden ? 'no-sidebar' : ''}`}>
+            <Stage launching={snap.runtime.launching} hint={hint} />
+          </div>
         )}
       </div>
     </div>

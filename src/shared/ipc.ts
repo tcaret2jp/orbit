@@ -23,6 +23,8 @@ export type Command =
   | { type: 'settings'; patch: Partial<Settings> }
   /** Open the system emoji picker (macOS Character Viewer) for the focused field. */
   | { type: 'emojiPanel' }
+  /** Copy the URL of the page the URL field shows. */
+  | { type: 'copyUrl' }
   | { type: 'contextMenu'; target: 'app' | 'tab' | 'space'; id: string }
   | { type: 'peekToTab' }
   | { type: 'toggleSplit' }

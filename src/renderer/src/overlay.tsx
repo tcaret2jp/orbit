@@ -74,7 +74,9 @@ function CommandBar({ snap, editUrl }: { snap: Snapshot; editUrl: boolean }) {
   }
 
   return (
-    <div class="backdrop" onMouseDown={(e) => e.target === e.currentTarget && close()}>
+    <div class="backdrop palette" onMouseDown={(e) => e.target === e.currentTarget && close()}>
+      {/* A fixed-height slot in the middle of the window, so the bar stays put as results come and go. */}
+      <div class="palette-slot" onMouseDown={(e) => e.target === e.currentTarget && close()}>
       <div class="panel command">
         <input
           ref={input}
@@ -105,6 +107,7 @@ function CommandBar({ snap, editUrl }: { snap: Snapshot; editUrl: boolean }) {
             ))}
           </div>
         )}
+      </div>
       </div>
     </div>
   )

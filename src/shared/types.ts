@@ -83,6 +83,10 @@ export interface RuntimeState {
   platform: NodeJS.Platform
   /** Goes up when extensions are added or removed. */
   extensionsVersion: number
+  /** The window is on the Orbit screen (nothing opened yet). */
+  home: boolean
+  /** The launch animation is playing, on the way from the Orbit screen to a page. */
+  launching: boolean
 }
 
 export interface Rect {
