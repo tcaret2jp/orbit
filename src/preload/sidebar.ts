@@ -1,5 +1,6 @@
 // Preload for Orbit's own UI (sidebar and overlay). It exposes a small API and nothing else.
 import { contextBridge, ipcRenderer } from 'electron'
+import { injectBrowserAction } from 'electron-chrome-extensions/browser-action'
 import { CH, type Command, type OrbitApi } from '../shared/ipc'
 
 function listen<T>(channel: string, cb: (v: T) => void): () => void {
@@ -19,3 +20,6 @@ const api: OrbitApi = {
 }
 
 contextBridge.exposeInMainWorld('orbit', api)
+
+// Defines <browser-action-list>, the row of extension buttons next to the URL field.
+injectBrowserAction()

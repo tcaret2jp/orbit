@@ -2,6 +2,7 @@ import { BrowserWindow, app, session } from 'electron'
 import { Orbit } from './orbit'
 import { buildMenu } from './menu'
 import { setupNotifications } from './notifications'
+import { setupExtensions } from './extensions'
 
 let orbit: Orbit | undefined
 
@@ -12,6 +13,8 @@ function start(): void {
   orbit = new Orbit()
   buildMenu(orbit)
   setupNotifications(orbit)
+  setupExtensions(orbit)
+  orbit.start()
   selfTest(orbit)
 }
 
@@ -37,7 +40,7 @@ if (!app.requestSingleInstanceLock()) {
   })
 }
 
-/** For screenshots in development: ORBIT_SELFTEST=split|peek|command|newtab opens that view after start. */
+/** For screenshots in development: ORBIT_SELFTEST=split|peek|command|newtab|ext|settings opens that view after start. */
 function selfTest(o: Orbit): void {
   const what = process.env.ORBIT_SELFTEST
   if (!what) return
@@ -47,6 +50,8 @@ function selfTest(o: Orbit): void {
       // Click the first target=_blank link in the current view, as a user would.
       void o.currentWebContents()?.executeJavaScript(`document.querySelector('a[target=_blank]')?.click()`, true)
     }
+    if (what === 'ext') o.run({ type: 'installExtension', idOrUrl: 'ddkjiahejlhfcafbddmgiahcphecmpfh' })
+    if (what === 'settings') o.run({ type: 'openOverlay', mode: { kind: 'settings' } })
     if (what === 'command') o.run({ type: 'openOverlay', mode: { kind: 'command', editUrl: false } })
     if (what === 'peek') {
       const id = o.activeViewId()

@@ -118,7 +118,15 @@ function Sidebar({ snap }: { snap: Snapshot }) {
           {cur?.loading ? <span class="spinner" /> : null}
           <span class="label">{hostOf(currentUrl) || 'アプリを選ぶ'}</span>
         </button>
-        <div id="extensions-slot" />
+        {runtime.activePartition && runtime.activeWebContentsId !== undefined && (
+          <browser-action-list
+            key={`${runtime.activePartition}:${runtime.extensionsVersion}`}
+            class="extensions"
+            partition={runtime.activePartition}
+            tab={String(runtime.activeWebContentsId)}
+            alignment="bottom right"
+          />
+        )}
       </div>
 
       {state.favoriteIds.length > 0 && (

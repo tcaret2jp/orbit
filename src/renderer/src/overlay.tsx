@@ -1,7 +1,7 @@
 // The overlay above the pages: command bar, add/edit dialogs, settings and the Peek frame.
 import { render } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
-import type { Command } from '../../shared/ipc'
+import type { Command, ExtensionInfo } from '../../shared/ipc'
 import type { OverlayMode, State, Suggestion } from '../../shared/types'
 import { currentView } from '../../shared/model'
 import { looksLikeUrl } from '../../shared/logic'
@@ -223,6 +223,55 @@ function SpaceDialog({ state, spaceId }: { state: State; spaceId?: string }) {
   )
 }
 
+function Extensions() {
+  const [list, setList] = useState<ExtensionInfo[]>([])
+  const [input, setInput] = useState('')
+  const snap = useOrbit()
+  const version = snap?.runtime.extensionsVersion
+  useEffect(() => {
+    void orbit().extensions().then(setList)
+  }, [version])
+  return (
+    <div class="extensions-settings">
+      <label>Chrome 拡張機能</label>
+      <div class="ext-list">
+        {list.length === 0 && <p class="note">まだありません。</p>}
+        {list.map((e) => (
+          <div class="ext-row" key={e.id}>
+            <Icon name="puzzle" size={14} />
+            <span>{e.name}</span>
+            <small>{e.version}</small>
+            <button type="button" onClick={() => send({ type: 'removeExtension', id: e.id })}>
+              削除
+            </button>
+          </div>
+        ))}
+      </div>
+      <div class="ext-add">
+        <input
+          value={input}
+          placeholder="ウェブストアの URL か ID"
+          
+          onInput={(e) => setInput((e.target as HTMLInputElement).value)}
+        />
+        <button
+          type="button"
+          onClick={() => {
+            if (input.trim()) send({ type: 'installExtension', idOrUrl: input })
+            setInput('')
+          }}
+        >
+          追加
+        </button>
+      </div>
+      <button type="button" class="link" onClick={() => send({ type: 'openWebStore' })}>
+        Chrome ウェブストアを開く
+      </button>
+      <p class="note">ウェブストアの「Chrome に追加」からも入れられます。すべてのアプリで使えます。Chrome と同じには動かない拡張機能もあります。</p>
+    </div>
+  )
+}
+
 function SettingsDialog({ state }: { state: State }) {
   const s = state.settings
   return (
@@ -251,7 +300,7 @@ function SettingsDialog({ state }: { state: State }) {
             onInput={(e) => send({ type: 'settings', patch: { sidebarWidth: Number((e.target as HTMLInputElement).value) } })}
           />
         </label>
-        <div id="settings-extra" />
+        <Extensions />
         <div class="buttons">
           <button type="button" class="primary" onClick={close}>
             閉じる

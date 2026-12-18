@@ -17,7 +17,7 @@ import {
   spaceOfView,
   isWebUrl,
 } from '../src/shared/model'
-import { decideOpen, looksLikeUrl, shouldGoHome, suggest, unreadFromTitle } from '../src/shared/logic'
+import { decideOpen, extensionIdFrom, looksLikeUrl, shouldGoHome, suggest, unreadFromTitle } from '../src/shared/logic'
 
 describe('apps and spaces', () => {
   it('pins a new app in the current space and selects it', () => {
@@ -186,5 +186,14 @@ describe('command bar', () => {
     const { state, id } = addApp(defaultState(), { name: 'X', url: 'x.com' })
     const res = suggest(state, {}, [], 'x.com/settings', id)
     expect(res.some((r) => r.kind === 'url' && r.appId === id)).toBe(true)
+  })
+})
+
+describe('extensions', () => {
+  it('reads ids from web store urls', () => {
+    const id = 'ddkjiahejlhfcafbddmgiahcphecmpfh'
+    expect(extensionIdFrom(id)).toBe(id)
+    expect(extensionIdFrom(`https://chromewebstore.google.com/detail/ublock-origin-lite/${id}?hl=ja`)).toBe(id)
+    expect(extensionIdFrom('https://example.com/')).toBeUndefined()
   })
 })

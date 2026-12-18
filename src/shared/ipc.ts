@@ -26,6 +26,7 @@ export type Command =
   | { type: 'toggleSplit' }
   | { type: 'installExtension'; idOrUrl: string }
   | { type: 'removeExtension'; id: string }
+  | { type: 'openWebStore' }
 
 export interface InitPayload {
   state: State

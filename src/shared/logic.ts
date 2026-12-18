@@ -122,3 +122,9 @@ export function shouldGoHome(homeUrl: string, currentUrl: string | undefined): b
     return false
   }
 }
+
+/** Pull an extension id out of a Chrome Web Store URL, or accept a bare id. */
+export function extensionIdFrom(input: string): string | undefined {
+  const m = input.trim().match(/(?:^|\/)([a-p]{32})(?:[/?#]|$)/)
+  return m?.[1]
+}

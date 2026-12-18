@@ -79,6 +79,8 @@ export interface RuntimeState {
   /** The view that the URL field and back/forward act on (the focused pane in Split View). */
   focusedViewId?: string
   platform: NodeJS.Platform
+  /** Goes up when extensions are added or removed. */
+  extensionsVersion: number
 }
 
 export interface Rect {

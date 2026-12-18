@@ -31,7 +31,9 @@ button.icon.small { width: 22px; height: 22px; }
 .urlbar { display: flex; align-items: center; gap: 4px; }
 .url { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; border: none; text-align: left; background: var(--glass); border-radius: var(--radius); padding: 7px 10px; color: var(--ink); }
 .url:hover { background: rgba(255, 255, 255, 0.5); }
-#extensions-slot:empty { display: none; }
+browser-action-list.extensions { display: flex; gap: 2px; -webkit-app-region: no-drag; }
+browser-action-list.extensions::part(action) { width: 26px; height: 26px; border-radius: 6px; background-color: transparent; }
+browser-action-list.extensions::part(action):hover { background-color: var(--hover); }
 .spinner { width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid var(--ink-soft); border-top-color: transparent; animation: spin 0.8s linear infinite; flex: none; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
@@ -116,3 +118,9 @@ button.icon.small { width: 22px; height: 22px; }
 .peek-bar .label { font-size: 12px; }
 .peek-bar button { border: none; background: none; display: inline-flex; align-items: center; gap: 4px; padding: 4px 8px; border-radius: 6px; font-size: 12px; color: #444; }
 .peek-bar button:hover { background: #f0f0f0; }
+.extensions-settings { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid #eee; padding-top: 12px; }
+.extensions-settings > label { font-size: 12px; color: #555; }
+.ext-add { display: flex; gap: 6px; }
+.ext-add input { flex: 1; font: inherit; padding: 6px 8px; border: 1px solid #d8d8d8; border-radius: 8px; }
+.ext-add button { border: 1px solid #d8d8d8; background: #fff; border-radius: 8px; padding: 0 12px; }
+button.link { align-self: flex-start; border: none; background: none; padding: 0; color: #2f6fde; font-size: 12px; }

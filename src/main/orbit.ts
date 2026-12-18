@@ -80,9 +80,13 @@ export class Orbit {
     this.win.on('closed', () => this.dispose())
     this.registerIpc()
 
+  }
+
+  /** Load the pages. Call after features have added their hooks. */
+  start(): void {
+    this.show()
     // Start every app in the background so logins stay warm and unread counts arrive.
     for (const id of Object.keys(this.state.apps)) this.ensureView(id)
-    this.show()
   }
 
   get state(): State {
@@ -332,8 +336,20 @@ export class Orbit {
     return id ? this.views.get(id)?.webContents : undefined
   }
 
+  private readonly preparedPartitions = new Set<string>()
+  /** Called once for each app session, so features (extensions) can set it up. */
+  readonly partitionHooks: ((session: Electron.Session, appId: string) => void)[] = []
+
   private preparePartition(appId: string): void {
-    preparePartition(M.partitionOf(appId), () => (this.win.isDestroyed() ? undefined : this.win), () => this.state.apps[appId]?.name ?? 'アプリ')
+    const partition = M.partitionOf(appId)
+    const session = preparePartition(partition, () => (this.win.isDestroyed() ? undefined : this.win), () => this.state.apps[appId]?.name ?? 'アプリ')
+    if (this.preparedPartitions.has(partition)) return
+    this.preparedPartitions.add(partition)
+    for (const hook of this.partitionHooks) hook(session, appId)
+  }
+
+  viewOf(viewId: string): WebContentsView | undefined {
+    return this.views.get(viewId)
   }
 
   // ---------- peek ----------
@@ -380,11 +396,12 @@ export class Orbit {
   }
 
   /** Add a temp tab for a URL in an app's login. */
-  openTab(appId: string, url: string): void {
-    if (!M.isWebUrl(url)) return
-    const { state, id } = M.addTab(this.state, { appId, url })
+  openTab(appId: string, url: string, select = true): string | undefined {
+    if (!M.isWebUrl(url)) return undefined
+    const { state, id } = M.addTab(this.state, { appId, url, select })
     this.setState(state)
     this.ensureView(id)
+    return id
   }
 
   // ---------- overlay ----------
@@ -420,7 +437,15 @@ export class Orbit {
       activeWebContentsId: wc?.id,
       focusedViewId: current,
       platform: process.platform,
+      extensionsVersion: this.extensionsVersion,
     }
+  }
+
+  private extensionsVersion = 0
+
+  notifyExtensionsChanged(): void {
+    this.extensionsVersion++
+    this.scheduleRuntime()
   }
 
   private scheduleRuntime(): void {
@@ -684,10 +709,10 @@ export class Orbit {
   }
 
   /** Extra right-click items from features such as extensions. */
-  pageMenuExtras: ((wc: WebContents, params: Electron.ContextMenuParams) => MenuItemConstructorOptions[])[] = []
+  pageMenuExtras: ((wc: WebContents, params: Electron.ContextMenuParams) => (MenuItemConstructorOptions | Electron.MenuItem)[])[] = []
 
   private pageMenu(viewId: string, wc: WebContents, params: Electron.ContextMenuParams): void {
-    const items: MenuItemConstructorOptions[] = []
+    const items: (MenuItemConstructorOptions | Electron.MenuItem)[] = []
     const appId = M.appIdOfView(this.state, viewId)
     if (params.linkURL) {
       items.push(
