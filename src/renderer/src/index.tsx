@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'preact/hooks'
 import type { Command } from '../../shared/ipc'
 import type { AppDef, Settings, State, ViewInfo } from '../../shared/types'
 import { activeSpace, currentView, SIDEBAR_MAX, SIDEBAR_MIN } from '../../shared/model'
-import { Stage } from './Stage'
+import { Stage, starField } from './Stage'
 import { Favicon, Icon } from './Icon'
 import { hostOf, orbit, useOrbit, type Snapshot } from './store'
 import './styles.css'
@@ -95,7 +95,7 @@ function UrlButton({ snap }: { snap: Snapshot }) {
   const url = urlOf(snap)
   return (
     <button class="url" title="URL を変える (⌘L)" onClick={() => send({ type: 'openOverlay', mode: { kind: 'command', editUrl: true } })}>
-      {cur?.loading ? <span class="spinner" /> : null}
+      {cur?.loading ? <span class="spinner" /> : <span class={`signal ${url ? 'live' : ''}`} aria-hidden="true" />}
       <span class="label">{hostOf(url) || 'アプリを選ぶ'}</span>
     </button>
   )
@@ -288,7 +288,9 @@ function Sidebar({ snap }: { snap: Snapshot }) {
           </button>
         )}
 
-        <div class="divider" {...drag('tabs', null, space.tabIds.length)} />
+        <div class="divider" {...drag('tabs', null, space.tabIds.length)}>
+          <span class="divider-sat" aria-hidden="true" />
+        </div>
 
         {space.tabIds.map((id, i) => {
           const tab = state.tabs[id]
@@ -393,7 +395,8 @@ function SpaceBar({ state }: { state: State }) {
             send({ type: 'contextMenu', target: 'space', id: s.id })
           }}
         >
-          {s.icon}
+          <span class="space-glyph">{s.icon}</span>
+          {s.id === state.activeSpaceId && <span class="space-orbit" aria-hidden="true" />}
         </button>
       ))}
       <button class="space add" title="スペースを追加 (⌘G)" onClick={() => send({ type: 'openOverlay', mode: { kind: 'addSpace' } })}>
@@ -403,11 +406,35 @@ function SpaceBar({ state }: { state: State }) {
   )
 }
 
+/** The theme lives on <body>: a class for the look and the space colour as --space for the glow. */
+export function applyTheme(theme: 'cosmos' | 'arc', spaceColor: string): void {
+  const b = document.body
+  b.classList.toggle('cosmos', theme === 'cosmos')
+  b.classList.toggle('arc', theme === 'arc')
+  b.style.setProperty('--space', spaceColor)
+  b.style.background = theme === 'arc' ? spaceColor : ''
+}
+
+const SKY_FAR = starField(260, 0, 3)
+const SKY_NEAR = starField(70, 0.5, 59)
+
+/** Stars behind the whole window: the sidebar and top bar float over them, the pages sit in front. */
+function Sky() {
+  return (
+    <div class="sky" aria-hidden="true">
+      <div class="sky-nebula" />
+      <div class="sky-stars far" style={{ boxShadow: SKY_FAR }} />
+      <div class="sky-stars near" style={{ boxShadow: SKY_NEAR }} />
+    </div>
+  )
+}
+
 function Root() {
   const snap = useOrbit()
   if (!snap) return null
   const space = activeSpace(snap.state)
-  document.body.style.background = space.color
+  applyTheme(snap.state.settings.theme, space.color)
+  const cosmos = snap.state.settings.theme === 'cosmos'
   const { topBar, sidebarHidden } = snap.state.settings
   const hasApps = Object.keys(snap.state.apps).length > 0
   // Behind the pages there is the Orbit screen; it shows while nothing is open, and during the launch.
@@ -415,6 +442,7 @@ function Root() {
   const hint = hasApps ? 'アプリを選んで、出発。' : 'まずはアプリを追加（⌘N）'
   return (
     <div class="window">
+      {cosmos && <Sky />}
       {topBar && <TopBar snap={snap} />}
       <div class="below">
         {sidebarHidden ? (
@@ -422,11 +450,9 @@ function Root() {
         ) : (
           <Sidebar snap={snap} />
         )}
-        {showStage && (
-          <div class={`stage-slot ${topBar ? '' : 'no-topbar'} ${sidebarHidden ? 'no-sidebar' : ''}`}>
-            <Stage launching={snap.runtime.launching} hint={hint} />
-          </div>
-        )}
+        <div class={`stage-slot ${topBar ? '' : 'no-topbar'} ${sidebarHidden ? 'no-sidebar' : ''}`}>
+          {showStage ? <Stage launching={snap.runtime.launching} hint={hint} /> : <div class="page-frame" />}
+        </div>
       </div>
     </div>
   )

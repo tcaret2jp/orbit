@@ -3,7 +3,7 @@ import { render } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import type { Command, ExtensionInfo } from '../../shared/ipc'
 import type { OverlayMode, State, Suggestion } from '../../shared/types'
-import { currentView } from '../../shared/model'
+import { activeSpace, currentView } from '../../shared/model'
 import { looksLikeUrl } from '../../shared/logic'
 import { Favicon, Icon } from './Icon'
 import { orbit, useOrbit, type Snapshot } from './store'
@@ -324,6 +324,13 @@ function SettingsDialog({ state }: { state: State }) {
           <input type="checkbox" checked={s.muteAll} onChange={(e) => send({ type: 'settings', patch: { muteAll: (e.target as HTMLInputElement).checked } })} />
           すべての通知をミュート
         </label>
+        <label>
+          見た目
+          <select value={s.theme} onChange={(e) => send({ type: 'settings', patch: { theme: (e.target as HTMLSelectElement).value as 'cosmos' | 'arc' } })}>
+            <option value="cosmos">探査（宇宙）</option>
+            <option value="arc">Arc 風（明るい）</option>
+          </select>
+        </label>
         <label class="check">
           <input type="checkbox" checked={s.topBar} onChange={(e) => send({ type: 'settings', patch: { topBar: (e.target as HTMLInputElement).checked } })} />
           ツールバーを上に表示（オフで URL 欄をサイドバーに）
@@ -386,6 +393,9 @@ function PeekFrame({ mode }: { mode: Extract<OverlayMode, { kind: 'peek' }> }) {
 function Overlay() {
   const snap = useOrbit()
   if (!snap) return null
+  const b = document.body
+  b.classList.toggle('cosmos', snap.state.settings.theme === 'cosmos')
+  b.style.setProperty('--space', activeSpace(snap.state).color)
   const mode = snap.overlay
   switch (mode.kind) {
     case 'command':

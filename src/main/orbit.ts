@@ -88,7 +88,7 @@ export class Orbit {
       minHeight: 420,
       show: false,
       title: 'Orbit',
-      backgroundColor: M.activeSpace(this.state).color,
+      backgroundColor: M.windowColor(this.state),
       ...(isMac ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: trafficLights(this.state.settings.topBar) } : {}),
       webPreferences: { preload: join(__dirname, '../preload/sidebar.js'), sandbox: true, contextIsolation: true },
     })
@@ -134,12 +134,13 @@ export class Orbit {
   setState(next: State, reshow = true): void {
     const spaceChanged = next.activeSpaceId !== this.state.activeSpaceId
     const topBarChanged = next.settings.topBar !== this.state.settings.topBar
+    const colorChanged = M.windowColor(next) !== M.windowColor(this.state)
     const before = M.currentView(this.state)
     const after = M.currentView(next)
     if (!spaceChanged && before && after && before !== after) this.previousView.set(next.activeSpaceId, before)
     if (after !== before) this.focusedView = after
     this.store.set(next)
-    if (spaceChanged) this.win.setBackgroundColor(M.activeSpace(next).color)
+    if (colorChanged) this.win.setBackgroundColor(M.windowColor(next))
     if (process.platform === 'darwin' && topBarChanged) {
       this.win.setWindowButtonPosition(trafficLights(next.settings.topBar))
     }
@@ -643,7 +644,6 @@ export class Orbit {
       case 'updateSpace':
         this.closeOverlay()
         this.setState(M.updateSpace(s, cmd.spaceId, { name: cmd.name, icon: cmd.icon, color: cmd.color }))
-        this.win.setBackgroundColor(M.activeSpace(this.state).color)
         break
       case 'move':
         this.setState(this.move(s, cmd.list, cmd.id, cmd.index))

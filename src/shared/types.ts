@@ -43,6 +43,8 @@ export interface Settings {
   sidebarHidden: boolean
   /** Arc's toolbar across the top of the window (URL in the middle). Off puts the URL in the sidebar. */
   topBar: boolean
+  /** 'cosmos': the whole window as a dark space-exploration deck. 'arc': light, tinted with the space colour. */
+  theme: 'cosmos' | 'arc'
 }
 
 export interface State {

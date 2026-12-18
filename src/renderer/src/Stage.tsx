@@ -1,8 +1,8 @@
 // The Orbit screen a new window opens on: a planet with satellites going round it, drifting through stars.
 // When you open an app it launches: the stars stretch past, the planet rushes in, and the page grows out of the light.
 
-/** Star fields drawn as box-shadows. Each set is drawn twice, one field-width apart, so it can scroll forever. */
-function starField(count: number, size: number, seed: number): string {
+/** Star fields drawn as box-shadows, tiled two across and two down so the field can drift sideways forever. */
+export function starField(count: number, size: number, seed: number): string {
   let x = seed
   const rand = () => {
     x = (x * 16807) % 2147483647
@@ -16,7 +16,8 @@ function starField(count: number, size: number, seed: number): string {
     const py = Math.round(rand() * H)
     const a = (0.35 + rand() * 0.65).toFixed(2)
     const c = `rgba(255,255,255,${a})`
-    dots.push(`${px}px ${py}px 0 ${size}px ${c}`, `${px + W}px ${py}px 0 ${size}px ${c}`)
+    // Twice across (for the endless drift) and twice down, so tall windows are full of stars too.
+    for (const dy of [0, H]) dots.push(`${px}px ${py + dy}px 0 ${size}px ${c}`, `${px + W}px ${py + dy}px 0 ${size}px ${c}`)
   }
   return dots.join(',')
 }

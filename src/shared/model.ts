@@ -18,7 +18,7 @@ export function defaultState(): State {
     activeSpaceId: space.id,
     activeView: {},
     splitView: {},
-    settings: { badgeStyle: 'dot', muteAll: false, sidebarWidth: 240, sidebarHidden: false, topBar: true },
+    settings: { badgeStyle: 'dot', muteAll: false, sidebarWidth: 240, sidebarHidden: false, topBar: true, theme: 'cosmos' },
   }
 }
 
@@ -31,6 +31,14 @@ export function withoutTabs(state: State): State {
   return { ...state, tabs: {}, spaces: state.spaces.map((s) => ({ ...s, tabIds: [] })), activeView, splitView: {} }
 }
 
+/** Deep space behind the cosmos theme; also the window colour before the page draws. */
+export const COSMOS_BG = '#070816'
+
+/** The colour behind everything, for the window itself (shown while it loads or resizes). */
+export function windowColor(state: State): string {
+  return state.settings.theme === 'cosmos' ? COSMOS_BG : activeSpace(state).color
+}
+
 export const SIDEBAR_MIN = 180
 export const SIDEBAR_MAX = 440
 
@@ -41,6 +49,7 @@ export function patchSettings(current: Settings, patch: Partial<Settings>): Sett
   if (typeof patch.muteAll === 'boolean') next.muteAll = patch.muteAll
   if (typeof patch.sidebarHidden === 'boolean') next.sidebarHidden = patch.sidebarHidden
   if (typeof patch.topBar === 'boolean') next.topBar = patch.topBar
+  if (patch.theme === 'cosmos' || patch.theme === 'arc') next.theme = patch.theme
   if (typeof patch.sidebarWidth === 'number' && Number.isFinite(patch.sidebarWidth)) {
     next.sidebarWidth = Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, Math.round(patch.sidebarWidth)))
   }
@@ -70,7 +79,8 @@ export function normalize(raw: unknown): State {
     activeSpaceId,
     activeView: s.activeView ?? {},
     splitView: s.splitView ?? {},
-    settings: { ...base.settings, ...(s.settings ?? {}) },
+    // Saved settings go through the same checks as changes from the UI.
+    settings: patchSettings(base.settings, s.settings ?? {}),
   })
 }
 

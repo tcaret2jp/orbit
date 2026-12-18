@@ -221,3 +221,12 @@ describe('new window', () => {
     expect(fresh.apps).toEqual(state.apps)
   })
 })
+
+describe('theme', () => {
+  it('defaults to cosmos and drops an unknown saved theme', () => {
+    expect(M.defaultState().settings.theme).toBe('cosmos')
+    const saved = { ...M.defaultState(), settings: { ...M.defaultState().settings, theme: 'neon' } }
+    expect(M.normalize(saved as unknown as Parameters<typeof M.normalize>[0]).settings.theme).toBe('cosmos')
+    expect(M.patchSettings(M.defaultState().settings, { theme: 'arc' }).theme).toBe('arc')
+  })
+})
