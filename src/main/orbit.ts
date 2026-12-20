@@ -116,8 +116,10 @@ export class Orbit {
     })
     loadPage(this.win.webContents, 'index')
     // Started by a clicked link (Orbit as the default browser): only the "where to open?" window shows.
+    // A link that came while the window was loading (macOS hands it over just after start) means Orbit was
+    // started for it: the window stays hidden then too.
     this.win.once('ready-to-show', () => {
-      if (!opts.quiet) this.win.show()
+      if (!opts.quiet && this.linksAsked === 0) this.win.show()
     })
 
     this.overlayView = new WebContentsView({
@@ -206,6 +208,7 @@ export class Orbit {
     this.disposed = true
     // The "where to open?" window cannot work without this Orbit: it goes with it, and waiting links too.
     this.linkQueue = []
+    this.pendingAt.clear()
     const picker = this.picker
     this.picker = undefined
     this.pickerUrl = undefined
@@ -371,6 +374,15 @@ export class Orbit {
   }
 
   private picker?: BrowserWindow
+  /** When each link still waiting for an answer came, to spot the same click handed over twice. */
+  private readonly pendingAt = new Map<string, number>()
+  /** How many links have asked where to open (since start). */
+  linksAsked = 0
+
+  /** The "where to open?" window is up. */
+  get asking(): boolean {
+    return !!this.picker && !this.picker.isDestroyed()
+  }
   private pickerUrl?: string
   /** Orbit was the app in front when the link came: then it stays in front after you choose. */
   private wasActive = false
@@ -379,19 +391,38 @@ export class Orbit {
    * A link clicked in another app (Orbit is the default browser): ask where to open it in a small window
    * near the pointer, like Switchbar. Choosing closes it; another browser opens without Orbit coming forward.
    */
-  askWhere(url: string): void {
+  askWhere(url: string, queued = false): void {
     // A web link, or a local HTML file (Orbit is the default browser, so files come here too).
     if (this.disposed || !(M.isWebUrl(url) || isHtmlFile(url))) return
+    // The same link handed over twice for one click asks once: only while that question is still open, so
+    // clicking it again after you have answered (or closed the window) always asks again.
+    const now = Date.now()
+    if (!queued) {
+      const at = this.pendingAt.get(url)
+      if (at !== undefined && now - at < 1500) {
+        // Not asked twice, but the window that asks comes forward (it may be minimised).
+        this.bringPicker()
+        return
+      }
+      this.pendingAt.set(url, now)
+    }
     // One question at a time: links that come meanwhile wait their turn, none is lost.
     if (this.picker && !this.picker.isDestroyed()) {
       this.linkQueue.push(url)
       // It may be minimised or behind other windows: bring it back, so the new link is not ignored.
-      if (this.picker.isMinimized()) this.picker.restore()
-      this.picker.show()
-      this.picker.focus()
+      this.bringPicker()
       return
     }
-    this.wasActive = BrowserWindow.getFocusedWindow() === this.win
+    this.linksAsked++
+    // A link that waited its turn keeps what was true when the first one came (the window that had focus
+    // then is the one just closed).
+    if (!queued) {
+      this.wasActive = BrowserWindow.getFocusedWindow() === this.win
+      // On macOS the app comes to the front with the window that asks, and all its windows with it. If you
+      // were in another app, keep Orbit's own window out of it: only "where to open?" shows (it returns when
+      // you go back to Orbit, or pick one of its spaces).
+      if (process.platform === 'darwin' && !this.wasActive && this.win.isVisible()) this.win.hide()
+    }
     // A window of its own, 21:9, in the middle of the screen you are on (not tied to Orbit's window).
     const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea
     const width = Math.min(PICKER_WIDTH, area.width - 32)
@@ -442,17 +473,32 @@ export class Orbit {
 
   private linkQueue: string[] = []
 
+  /** Bring the "where to open?" window back to the front (from minimised, too). */
+  private bringPicker(): void {
+    const win = this.picker
+    if (!win || win.isDestroyed()) return
+    if (win.isMinimized()) win.restore()
+    win.show()
+    win.focus()
+  }
+
   /** Put the window away; the next waiting link (if any) asks next. Returns whether one did. */
   private closePicker(): boolean {
     const win = this.picker
+    // Answered (or closed): clicking that link again asks again.
+    // (Kept while the same link waits again in the queue: that copy still counts.)
+    if (this.pickerUrl && !this.linkQueue.includes(this.pickerUrl)) this.pendingAt.delete(this.pickerUrl)
     this.picker = undefined
     this.pickerUrl = undefined
-    if (win && !win.isDestroyed()) win.close()
+    // Gone at once when you have chosen (hidden first, so it never lingers while the next app comes up).
+    if (win && !win.isDestroyed()) {
+      win.hide()
+      win.destroy()
+    }
     const next = this.linkQueue.shift()
     if (!next) return false
-    const was = this.wasActive
-    this.askWhere(next)
-    this.wasActive = was
+    // Already accepted (and checked for doubles) when it came.
+    this.askWhere(next, true)
     return true
   }
 

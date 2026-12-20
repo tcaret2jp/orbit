@@ -10,6 +10,9 @@ let orbit: Orbit | undefined
 /** Links that came before the window was ready (Orbit started by a clicked link). */
 const early: string[] = []
 
+/** Until the first link has come (or a moment has passed), coming to the front does not bring the window. */
+let settled = false
+
 /** A web link in the command line (Windows and Linux hand clicked links over this way). */
 function linkIn(argv: string[]): string | undefined {
   return argv.slice(1).find((a) => /^https?:\/\//i.test(a))
@@ -44,7 +47,11 @@ function start(): void {
   const first = linkIn(process.argv)
   if (first && !orbit) early.push(first)
   // Started for a link: just the "where to open?" window, not the whole Orbit window.
+  // (On macOS a clicked link usually comes just after start; the window then stays hidden as well, see Orbit.)
   orbit = new Orbit({ quiet: early.length > 0 })
+  setTimeout(() => {
+    settled = true
+  }, 4000)
   buildMenu(orbit)
   setupNotifications(orbit)
   setupExtensions(orbit)
@@ -69,6 +76,10 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(() => {
     session.defaultSession.setPermissionRequestHandler((_wc, _p, cb) => cb(false))
     start()
+    // ⌘Tab back to Orbit while its window waits hidden (after a link): bring the window, unless it is asking.
+    app.on('did-become-active', () => {
+      if ((settled || orbit?.linksAsked) && orbit && !orbit.win.isDestroyed() && !orbit.asking && !orbit.win.isVisible()) orbit.win.show()
+    })
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) start()
       // Started for a link, the window waited hidden: clicking Orbit in the Dock brings it.
@@ -113,7 +124,7 @@ function selfTest(o: Orbit): void {
     if (what === 'picked')
       setTimeout(() => {
         const w = BrowserWindow.getAllWindows().find((b) => b !== o.win)
-        void w?.webContents.executeJavaScript(`document.querySelector('.picker')?.dispatchEvent(new KeyboardEvent('keydown', { key: '2', bubbles: true }))`).catch(() => {})
+        void w?.webContents.executeJavaScript(`document.querySelector('.pk')?.dispatchEvent(new KeyboardEvent('keydown', { key: '2', bubbles: true }))`).catch(() => {})
       }, 4000)
     if (what === 'suggest') setTimeout(() => void o.win.webContents.executeJavaScript(`document.querySelector('.sat-app.suggested')?.click()`).catch(() => {}), 4000)
     if (what === 'empty') {
