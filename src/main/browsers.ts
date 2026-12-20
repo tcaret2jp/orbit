@@ -1,5 +1,5 @@
 // Other browsers on this Mac, and their profiles, so a link can open "somewhere else" (like Switchbar).
-import { app, shell } from 'electron'
+import { app, nativeImage, shell } from 'electron'
 import { execFile } from 'node:child_process'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -197,13 +197,22 @@ function pictureOf(path: string | undefined): string | undefined {
   }
 }
 
+/**
+ * An app's icon, sharp at the size the window draws it. On macOS `app.getFileIcon(…, { size: 'large' })`
+ * crashes Electron 41 (a failed check in a worker thread, 2026-12-20), so use a Quick Look thumbnail there.
+ */
+async function appIcon(path: string): Promise<Electron.NativeImage> {
+  if (process.platform === 'darwin') return nativeImage.createThumbnailFromPath(path, { width: 128, height: 128 })
+  return app.getFileIcon(path, { size: 'normal' })
+}
+
 /** The browsers for the "where to open?" window: with each browser's icon and each profile's picture. */
 export async function browserTargets(): Promise<BrowserTarget[]> {
   const list = listBrowsers()
   for (const path of new Set(list.map((b) => b.appPath).filter((p): p is string => !!p))) {
     if (icons.has(path)) continue
     try {
-      icons.set(path, (await app.getFileIcon(path, { size: 'large' })).toDataURL())
+      icons.set(path, (await appIcon(path)).toDataURL())
     } catch {
       icons.set(path, '')
     }
