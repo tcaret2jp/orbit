@@ -21,8 +21,11 @@ function linkIn(argv: string[]): string | undefined {
 
 /** A link clicked in another app, with Orbit as the default browser: ask where it should open. */
 function openLink(url: string): void {
-  if (orbit && !orbit.win.isDestroyed()) orbit.askWhere(url)
-  else early.push(url)
+  if (orbit && !orbit.win.isDestroyed()) return orbit.askWhere(url)
+  early.push(url)
+  // On macOS Orbit keeps running after its window is closed. A link then makes Orbit again, hidden, and asks at
+  // once (it used to wait until you clicked Orbit in the Dock). Before launch is done, start() picks it up.
+  if (app.isReady()) start()
 }
 
 // macOS hands links over with this event, also the one that starts the app, so listen before it is ready.
