@@ -12,7 +12,7 @@ export type Command =
   | { type: 'toggleSidebar' }
   | { type: 'openOverlay'; mode: OverlayMode }
   | { type: 'closeOverlay' }
-  | { type: 'addApp'; name: string; url: string; spaceId: string; favorite: boolean }
+  | { type: 'addApp'; name: string; url: string; spaceId: string; favorite: boolean; open?: boolean }
   | { type: 'updateApp'; appId: string; name: string; url: string }
   | { type: 'addSpace'; name: string; icon: string; color: string }
   | { type: 'updateSpace'; spaceId: string; name: string; icon: string; color: string }
@@ -35,6 +35,11 @@ export type Command =
   | { type: 'openSettings'; page?: 'settings' | 'extensions' }
   /** Open a URL picked in the command bar where you chose: an app's login (new tab), a new app, or another browser. */
   | { type: 'openIn'; url: string; target: OpenTarget }
+  /** From the "where to open?" window a clicked link brings up: open it there, and the window goes. */
+  | { type: 'pickLink'; url: string; target: OpenTarget }
+  | { type: 'closePicker' }
+  /** Ask the system to make Orbit the default browser (macOS asks you to confirm). */
+  | { type: 'makeDefaultBrowser' }
   /** While the sidebar is hidden: slide it in over the page (pointer at the left edge), or put it away. */
   | { type: 'floatSidebar'; show: boolean }
 

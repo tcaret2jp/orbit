@@ -6,6 +6,7 @@ import type { BrowserTarget, OpenTarget, OverlayMode, State, Suggestion } from '
 import { activeSpace, appIdOfView, currentView, internalPage, isColor, isWebUrl, normalizeUrl, SPACE_COLORS, viewsInSpace } from '../../shared/model'
 import { looksLikeUrl, searchUrl, SEARCH_ENGINES } from '../../shared/logic'
 import { Favicon, Icon } from './Icon'
+import { orbitPlaces, type Place } from './places'
 import { orbit, useOrbit, type Snapshot } from './store'
 import './styles.css'
 
@@ -33,35 +34,6 @@ const COLORS = SPACE_COLORS
 interface Pending {
   url: string
   title: string
-}
-
-/** One place the "where to open" step offers. */
-interface Place {
-  key: string
-  group: 'orbit' | 'browser'
-  title: string
-  subtitle?: string
-  favicon?: string
-  target: OpenTarget
-}
-
-/** The apps to offer, the one you are in first, then this space's, then the rest. Each app is its own login. */
-function orbitPlaces(snap: Snapshot): Place[] {
-  const { state, runtime } = snap
-  const focused = runtime.focusedViewId ?? currentView(state)
-  const here = viewsInSpace(state, activeSpace(state))
-    .map((v) => appIdOfView(state, v))
-    .filter((a): a is string => !!a)
-  const own = focused ? appIdOfView(state, focused) : undefined
-  const order = [...new Set([...(own ? [own] : []), ...here, ...Object.keys(state.apps)])]
-  return order.map((id, i) => ({
-    key: `app:${id}`,
-    group: 'orbit' as const,
-    title: `${state.apps[id].name} のログインで開く`,
-    subtitle: i === 0 && own === id ? '今のアプリ・新しいタブ' : '新しいタブ',
-    favicon: runtime.views[id]?.favicon ?? state.apps[id].favicon,
-    target: { kind: 'app' as const, appId: id },
-  }))
 }
 
 function WhereStep({ snap, pending, onBack }: { snap: Snapshot; pending: Pending; onBack: () => void }) {

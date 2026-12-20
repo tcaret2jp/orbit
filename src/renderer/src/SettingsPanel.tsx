@@ -55,6 +55,27 @@ function Extensions() {
   )
 }
 
+/** Orbit as the default browser: links clicked in other apps ask where to open, like Switchbar. */
+function DefaultBrowser() {
+  const snap = useOrbit()
+  const on = snap?.runtime.defaultBrowser
+  return (
+    <section class="settings-section">
+      <h2>既定のブラウザ</h2>
+      {on ? (
+        <p class="note">Orbit が既定のブラウザです。ほかのアプリでリンクを押すと「どこで開く？」の小窓が出ます。選ぶと小窓は閉じます。</p>
+      ) : (
+        <>
+          <button type="button" onClick={() => send({ type: 'makeDefaultBrowser' })}>
+            Orbit を既定のブラウザにする
+          </button>
+          <p class="note">ほかのアプリでリンクを押すたびに、Orbit のどのアプリ（ログイン）か、ほかのどのブラウザで開くかを選べます。</p>
+        </>
+      )}
+    </section>
+  )
+}
+
 export function SettingsPanel({ state }: { state: State }) {
   const s = state.settings
   const patch = (p: Partial<State['settings']>) => send({ type: 'settings', patch: p })
@@ -87,6 +108,7 @@ export function SettingsPanel({ state }: { state: State }) {
         </label>
         <p class="note">スペースの色は、サイドバー下のスペースのアイコンを右クリック →「スペースを編集…」で変えられます。</p>
       </section>
+      <DefaultBrowser />
       <Extensions />
       <section class="settings-section">
         <h2>ショートカット</h2>

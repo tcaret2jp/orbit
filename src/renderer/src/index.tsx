@@ -548,7 +548,7 @@ function Root() {
   const suggesting = satellites.some((s) => s.suggest)
   const hint = satellites.length
     ? suggesting
-      ? '衛星を選んで、出発。点線の衛星はおすすめ（選ぶとこのスペースに追加）。'
+      ? '衛星を選んで、出発。点線の衛星はおすすめ（選ぶと入れるスペースを聞きます）。'
       : `よく開くアプリほど内側の軌道に。選んで、出発。${more}`
     : 'まずはアプリを追加（⌘N）'
   const slot = {
@@ -579,13 +579,17 @@ function Root() {
             satellites={satellites}
             launching={snap.runtime.launching}
             hint={hint}
+            places={snap.state.spaces.map((sp) => ({ id: sp.id, icon: sp.icon, name: sp.name }))}
             onLaunch={(l) => {
               // No flight when there is no sidebar to land in, or when motion is turned down.
               const fly = !sidebarHidden && !matchMedia('(prefers-reduced-motion: reduce)').matches
               if (l.suggest) {
                 // A recommendation: add it to this space, and land on its new row (found by its site).
                 if (fly) setFlyer(l)
-                send({ type: 'addApp', name: l.name, url: l.suggest, spaceId: snap.state.activeSpaceId, favorite: false })
+                // A recommendation goes where you picked in its menu, and you go there with it.
+                const place = l.place ?? { spaceId: snap.state.activeSpaceId }
+                const spaceId = 'spaceId' in place ? place.spaceId : snap.state.activeSpaceId
+                send({ type: 'addApp', name: l.name, url: l.suggest, spaceId, favorite: 'favorite' in place, open: true })
               } else {
                 if (fly) setFlyer(l)
                 send({ type: 'selectView', viewId: l.id })

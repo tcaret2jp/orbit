@@ -237,6 +237,12 @@ button.link { align-self: flex-start; border: none; background: none; padding: 0
 /* The app's space, as its emoji on the icon's top-left and its name before the app name. */
 .sat-space { position: absolute; top: -7px; left: -7px; width: 18px; height: 18px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 11px; line-height: 1; background: rgba(14, 16, 40, 0.88); box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35); pointer-events: none; }
 .sat-tag.sat-tag-space { color: #fff; background: rgba(255, 255, 255, 0.18); }
+.sat-pick { position: absolute; z-index: 30; overflow-y: auto; box-sizing: border-box; width: 220px; padding: 6px; border-radius: 12px; background: rgba(20, 18, 44, 0.92); border: 1px solid rgba(255, 255, 255, 0.14); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5); backdrop-filter: blur(14px); color: #fff; font-size: 13px; animation: pick-in 0.16s ease-out both; }
+.sat-pick-head { padding: 6px 8px 8px; font-size: 11px; opacity: 0.7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sat-pick button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 8px; border: 0; border-radius: 8px; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.sat-pick button:hover, .sat-pick button:focus-visible { background: rgba(255, 255, 255, 0.14); outline: none; }
+.sat-pick-icon { width: 18px; text-align: center; }
+@keyframes pick-in { from { opacity: 0; transform: translateY(-4px); } }
 .sat-tag { margin-right: 6px; padding: 1px 6px; border-radius: 999px; font-size: 10px; letter-spacing: 0.04em; color: #0b0d24; background: #ffe7a8; }
 
 .wordmark { position: absolute; left: 0; right: 0; bottom: 14%; font-size: 42px; font-weight: 300; letter-spacing: 0.32em; padding-left: 0.32em; display: flex; justify-content: center; pointer-events: none; }
@@ -380,3 +386,14 @@ body.settings { overflow-y: auto; background: #fff; user-select: text; color: #1
 .swatch-custom input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; padding: 0; border: none; }
 .swatch-custom span { display: flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 50%; border: 1px dashed #bbb; font-size: 13px; color: #666; pointer-events: none; background: conic-gradient(#fbd3e0, #fbf0c4, #cdeFe9, #cfe3f8, #dcd6f7, #fbd3e0); }
 .swatch-custom.on span { border: 2px solid #1a1a1a; color: transparent; }
+
+/* The "where to open?" window for links clicked in other apps (Orbit as the default browser). */
+body.picker-body { margin: 0; background: transparent; overflow: hidden; }
+.picker { box-sizing: border-box; height: 100vh; display: flex; flex-direction: column; padding: 10px; border-radius: 14px; background: rgba(255, 255, 255, 0.97); border: 1px solid rgba(0, 0, 0, 0.12); outline: none; font-size: 13px; color: #222; }
+.picker-head { display: flex; align-items: baseline; gap: 10px; padding: 4px 8px 8px; -webkit-app-region: drag; }
+.picker-head strong { font-size: 14px; flex: none; }
+.picker-url { color: #777; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.picker .results { flex: 1; max-height: none; }
+.picker .result { cursor: pointer; }
+.picker .result .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.picker-foot { padding: 8px 8px 2px; font-size: 11px; color: #999; border-top: 1px solid #eee; }

@@ -8,7 +8,7 @@ import * as M from '../shared/model'
 import { decideOpen, shouldGoHome, suggest, unreadFromTitle } from '../shared/logic'
 import { HistoryFile, StateFile } from './files'
 import { preparePartition } from './permissions'
-import { listBrowsers, openInBrowser } from './browsers'
+import { isDefaultBrowser, listBrowsers, makeDefaultBrowser, openInBrowser } from './browsers'
 
 const PAD = 8
 const PEEK_BAR = 36
@@ -38,7 +38,7 @@ function trafficLights(sidebarHidden: boolean): { x: number; y: number } {
   return sidebarHidden ? { x: 16, y: 13 } : { x: 16, y: 17 }
 }
 
-type UiPage = 'index' | 'overlay' | 'settings'
+type UiPage = 'index' | 'overlay' | 'settings' | 'picker'
 
 function rendererUrl(page: UiPage): { url?: string; file?: string } {
   const dev = process.env.ELECTRON_RENDERER_URL
@@ -97,7 +97,7 @@ export class Orbit {
   /** Called when the window goes away, so features can let go of timers and watchers. */
   readonly disposeHooks: (() => void)[] = []
 
-  constructor() {
+  constructor(opts: { quiet?: boolean } = {}) {
     const isMac = process.platform === 'darwin'
     this.win = new BrowserWindow({
       width: 1280,
@@ -112,7 +112,10 @@ export class Orbit {
       webPreferences: { preload: join(__dirname, '../preload/sidebar.js'), sandbox: true, contextIsolation: true },
     })
     loadPage(this.win.webContents, 'index')
-    this.win.once('ready-to-show', () => this.win.show())
+    // Started by a clicked link (Orbit as the default browser): only the "where to open?" window shows.
+    this.win.once('ready-to-show', () => {
+      if (!opts.quiet) this.win.show()
+    })
 
     this.overlayView = new WebContentsView({
       webPreferences: { preload: join(__dirname, '../preload/sidebar.js'), sandbox: true, contextIsolation: true, transparent: true },
@@ -350,6 +353,83 @@ export class Orbit {
     const { state, id } = M.addTab(this.state, { appId: target.appId, url: normal })
     this.setState(state)
     this.ensureView(id)
+  }
+
+  private picker?: BrowserWindow
+  private pickerUrl?: string
+  /** Orbit was the app in front when the link came: then it stays in front after you choose. */
+  private wasActive = false
+
+  /**
+   * A link clicked in another app (Orbit is the default browser): ask where to open it in a small window
+   * near the pointer, like Switchbar. Choosing closes it; another browser opens without Orbit coming forward.
+   */
+  askWhere(url: string): void {
+    if (this.disposed || !M.isWebUrl(url)) return
+    // One question at a time: links that come meanwhile wait their turn, none is lost.
+    if (this.picker && !this.picker.isDestroyed()) {
+      this.linkQueue.push(url)
+      return
+    }
+    this.wasActive = BrowserWindow.getFocusedWindow() === this.win
+    const width = 400
+    const height = 460
+    const at = screen.getCursorScreenPoint()
+    const area = screen.getDisplayNearestPoint(at).workArea
+    const x = Math.round(Math.min(Math.max(at.x - width / 2, area.x + 8), area.x + area.width - width - 8))
+    const y = Math.round(Math.min(Math.max(at.y - 40, area.y + 8), area.y + area.height - height - 8))
+    const win = new BrowserWindow({
+      width,
+      height,
+      x,
+      y,
+      show: false,
+      frame: false,
+      resizable: false,
+      minimizable: false,
+      maximizable: false,
+      fullscreenable: false,
+      skipTaskbar: true,
+      alwaysOnTop: true,
+      transparent: true,
+      hasShadow: true,
+      // On macOS a panel floats over other apps (full screen too) and does not bring Orbit's window along.
+      ...(process.platform === 'darwin' ? { type: 'panel' as const, visibleOnAllWorkspaces: true } : {}),
+      webPreferences: { preload: join(__dirname, '../preload/sidebar.js'), sandbox: true, contextIsolation: true },
+    })
+    this.picker = win
+    this.pickerUrl = url
+    loadPage(win.webContents, 'picker', { query: { url } })
+    win.webContents.on('will-navigate', (e) => e.preventDefault())
+    win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+    win.once('ready-to-show', () => {
+      if (win.isDestroyed()) return
+      win.show()
+      win.focus()
+    })
+    // Clicking somewhere else puts it away, like a menu.
+    win.on('blur', () => {
+      if (this.picker === win) setTimeout(() => this.picker === win && !win.isFocused() && this.closePicker(), 150)
+    })
+    win.once('closed', () => {
+      if (this.picker === win) this.picker = undefined
+    })
+  }
+
+  private linkQueue: string[] = []
+
+  /** Put the window away; the next waiting link (if any) asks next. Returns whether one did. */
+  private closePicker(): boolean {
+    const win = this.picker
+    this.picker = undefined
+    this.pickerUrl = undefined
+    if (win && !win.isDestroyed()) win.close()
+    const next = this.linkQueue.shift()
+    if (!next) return false
+    const was = this.wasActive
+    this.askWhere(next)
+    this.wasActive = was
+    return true
   }
 
   /** Slide the sidebar in over the page (only while it is hidden), or take it away. */
@@ -666,6 +746,7 @@ export class Orbit {
       launching: this.launching,
       floating: this.floating,
       windowWidth: this.win.isDestroyed() ? 0 : this.win.getContentSize()[0],
+      defaultBrowser: isDefaultBrowser(),
     }
   }
 
@@ -703,7 +784,8 @@ export class Orbit {
   /** Orbit's own UI: the window, the overlay, the floating sidebar and settings tabs. */
   private uiContents(): WebContents[] {
     const internal = [...this.internal].map((id) => this.views.get(id)?.webContents).filter((wc): wc is WebContents => !!wc)
-    return [this.win.webContents, this.overlayView.webContents, this.floatView.webContents, ...internal]
+    const picker = this.picker && !this.picker.isDestroyed() ? [this.picker.webContents] : []
+    return [this.win.webContents, this.overlayView.webContents, this.floatView.webContents, ...internal, ...picker]
   }
 
   private broadcast(channel: string, payload: unknown): void {
@@ -797,6 +879,31 @@ export class Orbit {
       case 'openSettings':
         this.openSettings(cmd.page)
         break
+      case 'pickLink': {
+        if (typeof cmd.url !== 'string' || !cmd.target) break
+        const url = this.picker?.isDestroyed() === false ? this.pickerUrl : undefined
+        // Only the link the window was opened for, never another URL sent in its name.
+        if (!url || url !== cmd.url) break
+        const more = this.closePicker()
+        if (cmd.target.kind === 'browser') {
+          openInBrowser(cmd.target.id, url)
+          // Back to what you were doing: Orbit stays out of the way unless it was in front already.
+          if (process.platform === 'darwin' && !this.wasActive && !more) app.hide()
+          break
+        }
+        this.openIn(url, cmd.target)
+        this.win.show()
+        this.win.focus()
+        break
+      }
+      case 'closePicker':
+        if (!this.closePicker() && process.platform === 'darwin' && !this.wasActive) app.hide()
+        break
+      case 'makeDefaultBrowser':
+        makeDefaultBrowser()
+        // macOS asks first; look again once you have had a moment to answer.
+        for (const ms of [500, 3000, 10000]) setTimeout(() => this.scheduleRuntime(), ms)
+        break
       case 'openIn':
         if (typeof cmd.url === 'string' && cmd.target) this.openIn(cmd.url, cmd.target)
         break
@@ -815,6 +922,8 @@ export class Orbit {
         if (M.currentView(added.state) === id) this.leaveHome()
         this.setState(added.state)
         this.ensureView(id)
+        // Added from the Orbit screen: go to it, in whichever space it went into.
+        if (cmd.open) this.goToView(id)
         break
       }
       case 'updateApp': {

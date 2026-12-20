@@ -93,6 +93,8 @@ export interface RuntimeState {
   launching: boolean
   /** The hidden sidebar is sliding in over the page (pointer at the left edge). */
   floating: boolean
+  /** Orbit is the default browser: clicked links come to it and it asks where to open them. */
+  defaultBrowser: boolean
   /** The window's content width, so every part of the UI can fit itself to it. */
   windowWidth: number
 }

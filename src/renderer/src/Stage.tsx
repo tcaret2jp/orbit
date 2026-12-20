@@ -47,8 +47,17 @@ export interface Launch {
   name: string
   favicon?: string
   suggest?: string
+  /** For a recommendation: the space it goes into, or the favorites. */
+  place?: { spaceId: string } | { favorite: true }
   x: number
   y: number
+}
+
+/** A space a recommendation can go into, for the menu that opens on it. */
+export interface Place {
+  id: string
+  icon: string
+  name: string
 }
 
 interface Ring {
@@ -92,11 +101,14 @@ export function Stage({
   launching,
   hint,
   onLaunch,
+  places = [],
 }: {
   satellites: Satellite[]
   launching: boolean
   hint: string
   onLaunch?: (l: Launch) => void
+  /** Where a recommendation can go: it is in no space yet, so picking one asks which. */
+  places?: Place[]
 }) {
   const root = useRef<HTMLDivElement>(null)
   const [size, setSize] = useState({ w: 800, h: 600 })
@@ -107,6 +119,10 @@ export function Stage({
   const angles = useRef(new Map<string, number>())
   const hoverRef = useRef<string | undefined>(undefined)
   hoverRef.current = hover
+  // The recommendation whose "which space?" menu is open, and where it opened (inside the stage).
+  const [picking, setPicking] = useState<{ id: string; x: number; y: number }>()
+  const pickRef = useRef<string | undefined>(undefined)
+  pickRef.current = picking?.id
 
   useEffect(() => {
     const el = root.current
@@ -142,7 +158,7 @@ export function Stage({
         if (!el || !slot) return
         const ring = RINGS[slot.ring]
         let a = angles.current.get(sat.id) ?? (slot.phase + 0.25) * Math.PI * 2
-        if (hoverRef.current !== sat.id && !still) a += (dt / ring.period) * Math.PI * 2
+        if (hoverRef.current !== sat.id && pickRef.current !== sat.id && !still) a += (dt / ring.period) * Math.PI * 2
         angles.current.set(sat.id, a)
         const rx = ring.r * S
         const ry = rx * FLAT
@@ -179,13 +195,47 @@ export function Stage({
     </svg>
   )
 
-  const launch = (sat: Satellite, el: HTMLElement) => {
-    if (chosen || launching) return
-    const body = el.querySelector('.sat-body') ?? el
-    const r = body.getBoundingClientRect()
-    setChosen(sat.id)
-    onLaunch?.({ id: sat.id, name: sat.name, favicon: sat.favicon, suggest: sat.suggest, x: r.left + r.width / 2, y: r.top + r.height / 2 })
+  const centre = (id: string) => {
+    const el = els.current.get(id)
+    const r = (el?.querySelector('.sat-body') ?? el)?.getBoundingClientRect()
+    return r ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : { x: cx, y: cy }
   }
+
+  const launch = (sat: Satellite, place?: Launch['place']) => {
+    if (chosen || launching) return
+    setPicking(undefined)
+    setChosen(sat.id)
+    onLaunch?.({ id: sat.id, name: sat.name, favicon: sat.favicon, suggest: sat.suggest, place, ...centre(sat.id) })
+  }
+
+  const choose = (sat: Satellite) => {
+    if (chosen || launching) return
+    if (!sat.suggest) return launch(sat)
+    // A recommendation is in no space yet: ask where it goes, in a menu by the satellite.
+    if (picking?.id === sat.id) return setPicking(undefined)
+    const box = root.current?.getBoundingClientRect()
+    const c = centre(sat.id)
+    setPicking({ id: sat.id, x: c.x - (box?.left ?? 0), y: c.y - (box?.top ?? 0) })
+  }
+
+  // The menu closes with Escape or a click anywhere else.
+  useEffect(() => {
+    if (!picking) return
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPicking(undefined)
+    }
+    const down = (e: PointerEvent) => {
+      const t = e.target as HTMLElement
+      if (!t.closest('.sat-pick') && !t.closest('.sat-app.suggested')) setPicking(undefined)
+    }
+    addEventListener('keydown', key)
+    addEventListener('pointerdown', down)
+    return () => {
+      removeEventListener('keydown', key)
+      removeEventListener('pointerdown', down)
+    }
+  }, [picking])
+  const pickSat = picking && satellites.find((s) => s.id === picking.id)
 
   return (
     <div ref={root} class={`stage ${launching ? 'launching' : ''} ${hover ? 'pointing' : ''}`}>
@@ -216,13 +266,15 @@ export function Stage({
               else els.current.delete(sat.id)
             }}
             aria-label={sat.suggest ? `おすすめ：${sat.name} を追加して開く` : `${sat.space ? `${sat.space.name}：` : ''}${sat.name} を開く`}
-            class={`sat-app ${sat.suggest ? 'suggested' : ''} ${hover === sat.id ? 'hover' : ''} ${chosen === sat.id ? 'chosen' : ''}`}
+            aria-haspopup={sat.suggest ? 'menu' : undefined}
+            aria-expanded={sat.suggest ? picking?.id === sat.id : undefined}
+            class={`sat-app ${sat.suggest ? 'suggested' : ''} ${hover === sat.id || picking?.id === sat.id ? 'hover' : ''} ${chosen === sat.id ? 'chosen' : ''}`}
             onMouseEnter={() => setHover(sat.id)}
             onMouseLeave={() => setHover((h) => (h === sat.id ? undefined : h))}
             // Tab reaches the satellites too; the focused one stops and comes forward like under the pointer.
             onFocus={() => setHover(sat.id)}
             onBlur={() => setHover((h) => (h === sat.id ? undefined : h))}
-            onClick={(e) => launch(sat, e.currentTarget as HTMLElement)}
+            onClick={() => choose(sat)}
           >
             <div class="sat-body" style={{ animationDelay: `${0.5 + i * 0.07}s` }}>
               <Favicon src={sat.favicon} label={sat.name} size={20} />
@@ -239,6 +291,17 @@ export function Stage({
             </div>
           </button>
         ))}
+        {pickSat && picking && (
+          <SpacePicker
+            x={picking.x}
+            y={picking.y}
+            wide={size.w}
+            high={size.h}
+            name={pickSat.name}
+            places={places}
+            onPick={(place) => launch(pickSat, place)}
+          />
+        )}
       </div>
 
       <div class="wordmark">
@@ -325,4 +388,58 @@ function layoutCenter(target: HTMLElement): { x: number; y: number } {
     node = parent
   }
   return { x, y }
+}
+
+/** "Which space?" for a recommendation: a small menu under the satellite, keyboard included. */
+function SpacePicker({
+  x,
+  y,
+  wide,
+  high,
+  name,
+  places,
+  onPick,
+}: {
+  x: number
+  y: number
+  wide: number
+  high: number
+  name: string
+  places: Place[]
+  onPick: (place: Launch['place']) => void
+}) {
+  const first = useRef<HTMLButtonElement>(null)
+  useEffect(() => first.current?.focus(), [])
+  const items: { key: string; icon: string; label: string; place: Launch['place'] }[] = [
+    ...places.map((p) => ({ key: p.id, icon: p.icon, label: p.name, place: { spaceId: p.id } })),
+    { key: 'fav', icon: '⭐', label: 'お気に入り', place: { favorite: true as const } },
+  ]
+  const move = (e: KeyboardEvent) => {
+    const list = [...((e.currentTarget as HTMLElement).querySelectorAll('button') as NodeListOf<HTMLButtonElement>)]
+    const at = list.indexOf(document.activeElement as HTMLButtonElement)
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault()
+      list[(at + (e.key === 'ArrowDown' ? 1 : list.length - 1)) % list.length]?.focus()
+    }
+  }
+  // Kept inside the stage: it opens to the left when the satellite is near the right edge.
+  const left = Math.max(8, Math.min(x - 110, wide - 228))
+  // Below the satellite if it fits, else above it; never taller than the room there (it scrolls).
+  const tall = 34 + items.length * 33
+  const below = high - (y + 26) - 8
+  const above = y - 26 - 8
+  const down = below >= tall || below >= above
+  const room = Math.max(80, down ? below : above)
+  const pos = down ? { top: `${y + 26}px` } : { bottom: `${high - (y - 26)}px` }
+  return (
+    <div class="sat-pick" role="menu" aria-label={`${name} をどのスペースに入れる？`} style={{ left: `${left}px`, maxHeight: `${room}px`, ...pos }} onKeyDown={move}>
+      <div class="sat-pick-head">{name} をどこに入れる？</div>
+      {items.map((it, i) => (
+        <button type="button" role="menuitem" key={it.key} ref={i === 0 ? first : undefined} onClick={() => onPick(it.place)}>
+          <span class="sat-pick-icon">{it.icon}</span>
+          {it.label}
+        </button>
+      ))}
+    </div>
+  )
 }

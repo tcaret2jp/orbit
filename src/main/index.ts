@@ -5,25 +5,54 @@ import { setupNotifications } from './notifications'
 import { setupExtensions } from './extensions'
 
 let orbit: Orbit | undefined
+/** Links that came before the window was ready (Orbit started by a clicked link). */
+const early: string[] = []
+
+/** A web link in the command line (Windows and Linux hand clicked links over this way). */
+function linkIn(argv: string[]): string | undefined {
+  return argv.slice(1).find((a) => /^https?:\/\//i.test(a))
+}
+
+/** A link clicked in another app, with Orbit as the default browser: ask where it should open. */
+function openLink(url: string): void {
+  if (orbit && !orbit.win.isDestroyed()) orbit.askWhere(url)
+  else early.push(url)
+}
+
+// macOS hands links over with this event, also the one that starts the app, so listen before it is ready.
+app.on('will-finish-launching', () => {
+  app.on('open-url', (e, url) => {
+    e.preventDefault()
+    openLink(url)
+  })
+})
 
 // For testing: keep data in another folder.
 if (process.env.ORBIT_USER_DATA) app.setPath('userData', process.env.ORBIT_USER_DATA)
 
 function start(): void {
-  orbit = new Orbit()
+  const first = linkIn(process.argv)
+  if (first && !orbit) early.push(first)
+  // Started for a link: just the "where to open?" window, not the whole Orbit window.
+  orbit = new Orbit({ quiet: early.length > 0 })
   buildMenu(orbit)
   setupNotifications(orbit)
   setupExtensions(orbit)
   orbit.start()
+  for (const url of early.splice(0)) orbit.askWhere(url)
   selfTest(orbit)
 }
 
 if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
-  app.on('second-instance', () => {
+  app.on('second-instance', (_e, argv) => {
+    const link = linkIn(argv)
+    if (link) return openLink(link)
     if (orbit && !orbit.win.isDestroyed()) {
       if (orbit.win.isMinimized()) orbit.win.restore()
+      // It may be waiting hidden (started for a link).
+      orbit.win.show()
       orbit.win.focus()
     }
   })
@@ -32,6 +61,8 @@ if (!app.requestSingleInstanceLock()) {
     start()
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) start()
+      // Started for a link, the window waited hidden: clicking Orbit in the Dock brings it.
+      else if (orbit && !orbit.win.isDestroyed() && !orbit.win.isVisible()) orbit.win.show()
     })
   })
   app.on('before-quit', () => orbit?.flush())
@@ -67,6 +98,14 @@ function selfTest(o: Orbit): void {
       if (what === 'where') setTimeout(() => void o.overlayWebContents().executeJavaScript(`document.querySelector('.command input')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`).catch(() => {}), 1600)
     }
     if (what === 'space') o.run({ type: 'openOverlay', mode: { kind: 'editSpace', spaceId: o.state.activeSpaceId } })
+    if (what === 'picker' || what === 'picked') o.askWhere('https://example.com/article?id=1')
+    // Press "2" in the window (the second app): it opens there and the window goes away.
+    if (what === 'picked')
+      setTimeout(() => {
+        const w = BrowserWindow.getAllWindows().find((b) => b !== o.win)
+        void w?.webContents.executeJavaScript(`document.querySelector('.picker')?.dispatchEvent(new KeyboardEvent('keydown', { key: '2', bubbles: true }))`).catch(() => {})
+      }, 4000)
+    if (what === 'suggest') setTimeout(() => void o.win.webContents.executeJavaScript(`document.querySelector('.sat-app.suggested')?.click()`).catch(() => {}), 4000)
     if (what === 'empty') {
       // Leave the start screen, then go to the last space (empty in the test data): no planet, just its colour.
       const id = Object.keys(o.state.apps)[0]

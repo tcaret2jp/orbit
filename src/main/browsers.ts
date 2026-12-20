@@ -1,5 +1,5 @@
 // Other browsers on this Mac, and their profiles, so a link can open "somewhere else" (like Switchbar).
-import { shell } from 'electron'
+import { app, shell } from 'electron'
 import { execFile } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -94,7 +94,8 @@ export function listBrowsers(): Found[] {
       out.push({ id: k.key, name: k.name, open: (url) => run(['-a', app, url]) })
     }
   }
-  out.push({ id: 'default', name: '既定のブラウザ', open: (url) => void shell.openExternal(url) })
+  // While Orbit is the default browser, "the default browser" would only bring the link back here.
+  if (!takesAnyWebLink()) out.push({ id: 'default', name: '既定のブラウザ', open: (url) => void shell.openExternal(url) })
   return out
 }
 
@@ -111,4 +112,28 @@ export function openInBrowser(id: string, url: string): boolean {
   if (!target) return false
   target.open(url)
   return true
+}
+
+/** Orbit takes web links clicked in other apps. */
+export function isDefaultBrowser(): boolean {
+  try {
+    return app.isDefaultProtocolClient('https') && app.isDefaultProtocolClient('http')
+  } catch {
+    return false
+  }
+}
+
+/** Orbit takes http or https links: then "the default browser" could send a link straight back here. */
+function takesAnyWebLink(): boolean {
+  try {
+    return app.isDefaultProtocolClient('https') || app.isDefaultProtocolClient('http')
+  } catch {
+    return false
+  }
+}
+
+/** Ask to become the default browser. On macOS the system shows its own "use Orbit?" question. */
+export function makeDefaultBrowser(): void {
+  app.setAsDefaultProtocolClient('http')
+  app.setAsDefaultProtocolClient('https')
 }

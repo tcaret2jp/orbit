@@ -12,3 +12,8 @@ mac:
       arch: [arm64]
 linux:
   target: [AppImage]
+# Orbit can be the default browser: it takes web links and asks where to open them.
+protocols:
+  - name: Web
+    schemes: [http, https]
+    role: Viewer
