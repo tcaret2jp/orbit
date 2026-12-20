@@ -8,6 +8,7 @@ import * as M from '../shared/model'
 import { decideOpen, shouldGoHome, suggest, unreadFromTitle } from '../shared/logic'
 import { HistoryFile, StateFile } from './files'
 import { preparePartition } from './permissions'
+import { noteLaunch } from './launchlog'
 import { browserTargets, isDefaultBrowser, isHtmlFile, makeDefaultBrowser, openBrowserSettings, openInBrowser } from './browsers'
 
 const PAD = 8
@@ -119,7 +120,9 @@ export class Orbit {
     // A link that came while the window was loading (macOS hands it over just after start) means Orbit was
     // started for it: the window stays hidden then too.
     this.win.once('ready-to-show', () => {
-      if (!opts.quiet && this.linksAsked === 0) this.win.show()
+      const show = !opts.quiet && this.linksAsked === 0
+      noteLaunch(`window ready to show (${show ? 'showing' : 'staying hidden'}, links ${this.linksAsked})`)
+      if (show) this.win.show()
     })
 
     this.overlayView = new WebContentsView({
@@ -376,6 +379,14 @@ export class Orbit {
   private picker?: BrowserWindow
   /** When each link still waiting for an answer came, to spot the same click handed over twice. */
   private readonly pendingAt = new Map<string, number>()
+  /** When Orbit last came to the front, and when the last link came (to tell a click elsewhere from Orbit). */
+  private becameActiveAt = 0
+  lastLinkAt = 0
+
+  noteBecameActive(): void {
+    this.becameActiveAt = Date.now()
+  }
+
   /** How many links have asked where to open (since start). */
   linksAsked = 0
 
@@ -417,11 +428,18 @@ export class Orbit {
     // A link that waited its turn keeps what was true when the first one came (the window that had focus
     // then is the one just closed).
     if (!queued) {
-      this.wasActive = BrowserWindow.getFocusedWindow() === this.win
+      this.lastLinkAt = now
+      // macOS brings Orbit to the front just before it hands the link over: you were only "in Orbit" if it was
+      // in front before that. (A link within half a second of switching to Orbit yourself counts as a click
+      // elsewhere: rare, and the two cannot be told apart.)
+      this.wasActive = BrowserWindow.getFocusedWindow() === this.win && now - this.becameActiveAt > 500
+      noteLaunch(`asked (was in Orbit ${this.wasActive})`)
       // On macOS the app comes to the front with the window that asks, and all its windows with it. If you
       // were in another app, keep Orbit's own window out of it: only "where to open?" shows (it returns when
       // you go back to Orbit, or pick one of its spaces).
-      if (process.platform === 'darwin' && !this.wasActive && this.win.isVisible()) this.win.hide()
+      // Hidden even when it looks hidden already: after "Hide Orbit" (what choosing another browser does), the
+      // window still counts as on screen for macOS and would come back with the app.
+      if (process.platform === 'darwin' && !this.wasActive && !this.win.isDestroyed()) this.win.hide()
     }
     // A window of its own, 21:9, in the middle of the screen you are on (not tied to Orbit's window).
     const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea

@@ -2,6 +2,7 @@ import { BrowserWindow, app, session } from 'electron'
 import { pathToFileURL } from 'node:url'
 import { isHtmlFile } from './browsers'
 import { Orbit } from './orbit'
+import { noteLaunch } from './launchlog'
 import { buildMenu } from './menu'
 import { setupNotifications } from './notifications'
 import { setupExtensions } from './extensions'
@@ -28,6 +29,8 @@ function openLink(url: string): void {
 app.on('will-finish-launching', () => {
   app.on('open-url', (e, url) => {
     e.preventDefault()
+    const w = orbit && !orbit.win.isDestroyed() ? orbit.win : undefined
+    noteLaunch(`open-url (window ${w ? (w.isVisible() ? 'shown' : 'hidden') : 'not there'}, focused ${w?.isFocused() ?? false})`)
     openLink(url)
   })
   // An HTML file opened with Orbit (it is listed as a browser for them): ask which browser shows it.
@@ -74,12 +77,26 @@ if (!app.requestSingleInstanceLock()) {
     }
   })
   app.whenReady().then(() => {
+    noteLaunch('ready')
     session.defaultSession.setPermissionRequestHandler((_wc, _p, cb) => cb(false))
     start()
     // ⌘Tab back to Orbit while its window waits hidden (after a link): bring the window, unless it is asking.
+    // (A clicked link also brings Orbit to the front, just before the link itself: so wait a moment, and do
+    // not bring the window if a link came meanwhile.)
+    let bringing: ReturnType<typeof setTimeout> | undefined
     app.on('did-become-active', () => {
-      if ((settled || orbit?.linksAsked) && orbit && !orbit.win.isDestroyed() && !orbit.asking && !orbit.win.isVisible()) orbit.win.show()
+      noteLaunch('became active')
+      orbit?.noteBecameActive()
+      const at = Date.now()
+      clearTimeout(bringing)
+      bringing = setTimeout(() => {
+        const o = orbit
+        if (!o || o.win.isDestroyed() || !(settled || o.linksAsked) || o.asking || o.win.isVisible() || o.lastLinkAt >= at) return
+        o.win.show()
+      }, 400)
     })
+    // Gone to another app (or "Hide Orbit") within that moment: leave it so.
+    app.on('did-resign-active', () => clearTimeout(bringing))
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) start()
       // Started for a link, the window waited hidden: clicking Orbit in the Dock brings it.
