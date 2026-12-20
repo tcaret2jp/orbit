@@ -75,7 +75,10 @@ function firefoxProfiles(dataDir: string): string[] {
 
 function run(args: string[]): void {
   // No shell: the URL is passed as one argument as it is.
-  execFile('open', args, () => {})
+  execFile('open', args, (err) => {
+    // Only the code: the message would repeat the command, URL included.
+    if (err) console.error('[orbit] could not open in the browser (exit code', (err as { code?: unknown }).code ?? '?', ')')
+  })
 }
 
 /** Every place a link can open outside Orbit. The system default browser is always last. */

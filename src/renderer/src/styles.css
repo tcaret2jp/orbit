@@ -389,11 +389,11 @@ body.settings { overflow-y: auto; background: #fff; user-select: text; color: #1
 
 /* The "where to open?" window for links clicked in other apps (Orbit as the default browser): 21:9.
    One row: each Orbit space, then each browser profile. */
-body.picker-body { margin: 0; background: transparent; overflow: hidden; font-family: -apple-system, BlinkMacSystemFont, 'Hiragino Sans', sans-serif; }
-.pk { box-sizing: border-box; height: 100vh; display: flex; align-items: center; padding: 0 18px; overflow-x: auto; overflow-y: hidden; border-radius: 18px; background: linear-gradient(160deg, #fbfbfd 0%, #eeeef4 100%); border: 1px solid rgba(0, 0, 0, 0.1); outline: none; color: #1d1d22; -webkit-app-region: drag; scrollbar-width: none; }
+body.picker-body { margin: 0; background: #f4f4f8; overflow: hidden; font-family: -apple-system, BlinkMacSystemFont, 'Hiragino Sans', sans-serif; }
+.pk { box-sizing: border-box; height: 100vh; display: flex; align-items: center; padding: 0 18px; overflow-x: auto; overflow-y: hidden; background: linear-gradient(160deg, #fbfbfd 0%, #eeeef4 100%); outline: none; color: #1d1d22; scrollbar-width: none; }
 .pk::-webkit-scrollbar { display: none; }
 .pk-row { display: flex; gap: 10px; margin: auto; padding: 10px 0; }
-.pk-tile { position: relative; flex: 0 0 116px; height: 168px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px; padding: 12px 8px; border: 0; border-radius: 18px; background: rgba(255, 255, 255, 0.8); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06), inset 0 0 0 1px rgba(0, 0, 0, 0.05); color: inherit; font: inherit; cursor: pointer; -webkit-app-region: no-drag; transition: transform 0.14s ease, box-shadow 0.14s ease, background 0.14s; }
+.pk-tile { position: relative; flex: 0 0 116px; height: 168px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px; padding: 12px 8px; border: 0; border-radius: 18px; background: rgba(255, 255, 255, 0.8); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06), inset 0 0 0 1px rgba(0, 0, 0, 0.05); color: inherit; font: inherit; cursor: pointer; transition: transform 0.14s ease, box-shadow 0.14s ease, background 0.14s; }
 .pk-tile.gap { margin-left: 22px; }
 .pk-tile.gap::before { content: ''; position: absolute; left: -17px; top: 24px; bottom: 24px; width: 1px; background: rgba(0, 0, 0, 0.1); }
 .pk-tile:hover, .pk-tile.on { background: #fff; transform: translateY(-3px); box-shadow: 0 10px 24px rgba(30, 40, 90, 0.14), inset 0 0 0 2px #2f6fde; }

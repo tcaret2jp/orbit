@@ -204,6 +204,12 @@ export class Orbit {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    // The "where to open?" window cannot work without this Orbit: it goes with it, and waiting links too.
+    this.linkQueue = []
+    const picker = this.picker
+    this.picker = undefined
+    this.pickerUrl = undefined
+    if (picker && !picker.isDestroyed()) picker.destroy()
     for (const hook of this.disposeHooks) hook()
     this.flush()
     clearTimeout(this.runtimeTimer)
@@ -379,6 +385,10 @@ export class Orbit {
     // One question at a time: links that come meanwhile wait their turn, none is lost.
     if (this.picker && !this.picker.isDestroyed()) {
       this.linkQueue.push(url)
+      // It may be minimised or behind other windows: bring it back, so the new link is not ignored.
+      if (this.picker.isMinimized()) this.picker.restore()
+      this.picker.show()
+      this.picker.focus()
       return
     }
     this.wasActive = BrowserWindow.getFocusedWindow() === this.win
@@ -393,20 +403,18 @@ export class Orbit {
       height,
       x,
       y,
+      useContentSize: true,
       show: false,
-      frame: false,
+      title: 'どこで開く？',
+      // An ordinary window with a title bar: it can be closed and minimised. Only maximising is off (and
+      // resizing, so it stays 21:9).
       resizable: false,
-      minimizable: false,
       maximizable: false,
       fullscreenable: false,
-      skipTaskbar: true,
-      alwaysOnTop: true,
-      transparent: true,
-      hasShadow: true,
-      // On macOS a panel floats over other apps (full screen too) and does not bring Orbit's window along.
-      ...(process.platform === 'darwin' ? { type: 'panel' as const, visibleOnAllWorkspaces: true } : {}),
+      backgroundColor: '#f4f4f8',
       webPreferences: { preload: join(__dirname, '../preload/sidebar.js'), sandbox: true, contextIsolation: true },
     })
+    win.setMenuBarVisibility(false)
     this.picker = win
     this.pickerUrl = url
     loadPage(win.webContents, 'picker', { query: { url } })
@@ -417,12 +425,18 @@ export class Orbit {
       win.show()
       win.focus()
     })
-    // Clicking somewhere else puts it away, like a menu.
-    win.on('blur', () => {
-      if (this.picker === win) setTimeout(() => this.picker === win && !win.isFocused() && this.closePicker(), 150)
-    })
+    // Coming back to Orbit's own window while this one waits means Orbit stays in front afterwards.
+    const sawMain = () => {
+      this.wasActive = true
+    }
+    if (!this.win.isDestroyed()) this.win.on('focus', sawMain)
     win.once('closed', () => {
-      if (this.picker === win) this.picker = undefined
+      if (!this.win.isDestroyed()) this.win.removeListener('focus', sawMain)
+    })
+    // Closed with its own close button: the same as Esc (the next waiting link asks, or Orbit steps back).
+    win.once('closed', () => {
+      if (this.picker !== win) return
+      if (!this.closePicker() && process.platform === 'darwin' && !this.wasActive) app.hide()
     })
   }
 
