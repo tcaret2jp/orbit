@@ -2,6 +2,7 @@
 import { BrowserWindow, Menu, WebContents, WebContentsView, app, clipboard, ipcMain, screen, shell } from 'electron'
 import type { MenuItemConstructorOptions } from 'electron'
 import { join } from 'node:path'
+import { execFile } from 'node:child_process'
 import { CH, type Command, type InitPayload } from '../shared/ipc'
 import type { OpenTarget, OverlayMode, Rect, RuntimeState, State, ViewInfo } from '../shared/types'
 import * as M from '../shared/model'
@@ -47,6 +48,8 @@ const WARM_GAP_MS = 600
 const WARM_WAIT_MS = 5000
 /** A tab (or a muted app) not looked at for this long is put to sleep: its page is closed until you come back. */
 const SLEEP_AFTER_MS = 20 * 60 * 1000
+/** …or this long while the Mac is short of memory (as Safari lets go of background tabs then). */
+const SLEEP_AFTER_TIGHT_MS = 5 * 60 * 1000
 const SLEEP_CHECK_MS = 60 * 1000
 
 /** The "where to open?" window: 21:9, this wide (its height follows). */
@@ -206,6 +209,18 @@ export class Orbit {
 
   private warmWait: NodeJS.Timeout | undefined
 
+  /** The Mac said it is short of memory at the last check (macOS memory pressure: warning or critical). */
+  private memoryTight = false
+
+  /** Ask macOS how it is for memory; the answer is used from the next check on. */
+  private checkMemory(): void {
+    if (process.platform !== 'darwin') return
+    execFile('/usr/sbin/sysctl', ['-n', 'kern.memorystatus_vm_pressure_level'], { timeout: 2000 }, (err, out) => {
+      // 1 normal, 2 warning, 4 critical. No answer counts as normal.
+      this.memoryTight = !err && Number(out.trim()) >= 2
+    })
+  }
+
   /** Pages typed into since they last loaded: never put to sleep, what you typed would be lost. */
   private readonly typed = new Set<string>()
 
@@ -219,7 +234,9 @@ export class Orbit {
    */
   private sleepIdle(): void {
     if (this.disposed) return
+    this.checkMemory()
     const now = Date.now()
+    const after = this.memoryTight ? SLEEP_AFTER_TIGHT_MS : SLEEP_AFTER_MS
     for (const id of [...this.asleep]) if (!this.state.tabs[id]) this.asleep.delete(id)
     for (const [id, view] of [...this.views]) {
       if (this.isVisible(id) || this.internal.has(id)) {
@@ -241,7 +258,7 @@ export class Orbit {
         this.seenAt.set(id, now)
         continue
       }
-      if (now - seen < SLEEP_AFTER_MS) continue
+      if (now - seen < after) continue
       this.seenAt.delete(id)
       this.asleep.add(id)
       this.destroyView(id)
