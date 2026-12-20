@@ -1,18 +1,18 @@
 // The "where to open?" window a link clicked in another app brings up, with Orbit as the default browser.
+// One row of columns: each Orbit space, then each browser profile. One click opens it there.
 import { render } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
-import type { BrowserTarget } from '../../shared/types'
-import { Favicon, Icon } from './Icon'
-import { orbitPlaces, type Place } from './places'
-import { orbit, useOrbit } from './store'
+import type { BrowserTarget, OpenTarget } from '../../shared/types'
+import { orbit, useOrbit, type Snapshot } from './store'
 import './styles.css'
 
 const url = new URLSearchParams(location.search).get('url') ?? ''
+// A local HTML file can only go to another browser.
+const file = url.startsWith('file:')
 
-function host(u: string): string {
+function what(u: string): string {
   try {
     const p = new URL(u)
-    // A local HTML file: its name.
     if (p.protocol === 'file:') return decodeURIComponent(p.pathname.split('/').pop() ?? '')
     return p.host
   } catch {
@@ -20,11 +20,48 @@ function host(u: string): string {
   }
 }
 
-/** Where each app lives, so two apps with the same name (two logins) can be told apart. */
-function spaceOf(state: NonNullable<ReturnType<typeof useOrbit>>['state'], appId: string): string {
-  if (state.favoriteIds.includes(appId)) return '⭐ お気に入り'
-  const sp = state.spaces.find((s) => s.appIds.includes(appId))
-  return sp ? `${sp.icon} ${sp.name}` : ''
+/** One column: a space (opens in a new tab there) or a browser profile. */
+interface Choice {
+  key: string
+  kind: 'space' | 'browser'
+  target: OpenTarget
+  name: string
+  sub?: string
+  /** The account signed in to a browser profile. */
+  account?: string
+  emoji?: string
+  color?: string
+  icon?: string
+  picture?: string
+}
+
+function initial(name: string): string {
+  return [...name.trim()][0]?.toUpperCase() ?? '?'
+}
+
+/** Spaces with at least one app (a tab there needs an app's login), the one you are in first. */
+function spaceChoices(snap: Snapshot): Choice[] {
+  const { state } = snap
+  return [...state.spaces]
+    .sort((a, b) => Number(b.id === state.activeSpaceId) - Number(a.id === state.activeSpaceId))
+    .filter((sp) => sp.appIds.some((id) => state.apps[id]))
+    .map((sp) => ({ key: `space:${sp.id}`, kind: 'space', target: { kind: 'space', spaceId: sp.id }, name: sp.name, sub: 'Orbit', emoji: sp.icon, color: sp.color }))
+}
+
+function browserChoices(list: BrowserTarget[]): Choice[] {
+  return list
+    .filter((b) => !(file && b.id === 'default'))
+    .map((b) => ({
+      key: `b:${b.id}`,
+      kind: 'browser',
+      target: { kind: 'browser', id: b.id },
+      name: b.profile ?? b.browserName,
+      // A profile says which browser it is (and its account).
+      sub: b.profile ? b.browserName : undefined,
+      account: b.account,
+      icon: b.icon,
+      picture: b.picture,
+    }))
 }
 
 function Picker() {
@@ -35,75 +72,76 @@ function Picker() {
   useEffect(() => {
     void orbit().browsers().then(setBrowsers)
   }, [])
-  // The list shows only once Orbit's state has arrived: focus it then, so the keys work straight away.
+  // The window shows once Orbit's state has arrived: focus it then, so the keys work straight away.
   const ready = !!snap
   useEffect(() => {
     if (ready) box.current?.focus()
   }, [ready])
   useEffect(() => {
-    box.current?.querySelector('.picker-tile.on')?.scrollIntoView({ block: 'nearest' })
+    box.current?.querySelector('.pk-tile.on')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }, [sel])
   if (!snap) return null
-  const apps = orbitPlaces(snap).map((p) => ({
-    ...p,
-    title: snap.state.apps[p.target.kind === 'app' ? p.target.appId : '']?.name ?? p.title,
-    subtitle: p.target.kind === 'app' ? spaceOf(snap.state, p.target.appId) : undefined,
-  }))
-  // A local HTML file can only go to another browser.
-  const file = url.startsWith('file:')
-  const places: Place[] = [
-    ...(file ? [] : apps),
-    ...(file ? [] : [{ key: 'new', group: 'orbit' as const, title: 'アプリとして追加', subtitle: 'Orbit', target: { kind: 'newApp' as const } }]),
-    ...browsers.filter((b) => !(file && b.id === 'default')).map((b) => ({ key: `b:${b.id}`, group: 'browser' as const, title: b.name, target: { kind: 'browser' as const, id: b.id } })),
-  ]
-  const go = (p: Place | undefined) => p && orbit().send({ type: 'pickLink', url, target: p.target })
-  // Columns in the grid as laid out now, so ↑↓ move a row and ←→ one tile.
-  const cols = () => {
-    const grid = box.current?.querySelector('.picker-grid')
-    return grid ? Math.max(1, getComputedStyle(grid).gridTemplateColumns.split(' ').length) : 1
-  }
-  const step = (d: number) => setSel((s) => Math.min(Math.max(s + d, 0), places.length - 1))
+
+  const spaces = file ? [] : spaceChoices(snap)
+  const choices = [...spaces, ...browserChoices(browsers)]
+  const go = (c: Choice | undefined) => c && orbit().send({ type: 'pickLink', url, target: c.target })
+
   return (
     <div
       ref={box}
-      class="picker"
+      class="pk"
       tabIndex={0}
-      aria-label={`どこで開く？ ${host(url)}`}
+      aria-label={`どこで開く？ ${what(url)}`}
+      // A mouse wheel scrolls the row sideways when it does not all fit.
+      onWheel={(e) => {
+        if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) (e.currentTarget as HTMLElement).scrollLeft += e.deltaY
+      }}
       onKeyDown={(e) => {
-        const moves: Record<string, number> = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: cols(), ArrowUp: -cols() }
-        if (e.key in moves) {
+        if (e.key === 'ArrowRight' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
           e.preventDefault()
-          step(moves[e.key])
+          const d = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : -1
+          setSel((s) => Math.min(Math.max(s + d, 0), choices.length - 1))
         } else if (e.key === 'Enter') {
           e.preventDefault()
-          go(places[sel])
+          go(choices[sel])
         } else if (e.key === 'Escape') {
           e.preventDefault()
           orbit().send({ type: 'closePicker' })
         } else if (/^[1-9]$/.test(e.key)) {
           e.preventDefault()
-          go(places[Number(e.key) - 1])
+          go(choices[Number(e.key) - 1])
         }
       }}
     >
-      <div class="picker-grid" role="listbox">
-        {places.map((p, i) => (
-          <div
-            key={p.key}
+      <div class="pk-row" role="listbox">
+        {choices.map((c, i) => (
+          <button
+            type="button"
             role="option"
             aria-selected={i === sel}
-            class={`picker-tile ${p.group} ${i === sel ? 'on' : ''}`}
-            title={p.key === 'new' ? 'Orbit にアプリとして追加して開く' : p.group === 'orbit' ? `${p.title} のログインで開く` : `${p.title} で開く`}
+            key={c.key}
+            class={`pk-tile pk-tile-${c.kind} ${i === sel ? 'on' : ''} ${i > 0 && c.kind === 'browser' && choices[i - 1].kind === 'space' ? 'gap' : ''}`}
+            title={c.kind === 'space' ? `Orbit の「${c.name}」で開く` : `${c.sub ? `${c.sub} の ` : ''}${c.name}${c.account ? `（${c.account}）` : ''} で開く`}
             onMouseEnter={() => setSel(i)}
-            onClick={() => go(p)}
+            // Tab moves the choice too, so Enter always opens the one that is lit.
+            onFocus={() => setSel(i)}
+            onClick={() => go(c)}
           >
-            {i < 9 && <span class="picker-key">{i + 1}</span>}
-            <span class="picker-icon">
-              {p.key === 'new' ? <Icon name="plus" size={22} /> : p.group === 'orbit' ? <Favicon src={p.favicon} label={p.title} size={28} /> : <Icon name="globe" size={24} />}
-            </span>
-            <span class="picker-name">{p.title}</span>
-            <small>{p.subtitle ?? (p.group === 'browser' ? 'ブラウザ' : '')}</small>
-          </div>
+            {i < 9 && <kbd>{i + 1}</kbd>}
+            {c.kind === 'space' ? (
+              <span class="pk-emoji" style={{ background: c.color }}>
+                {c.emoji}
+              </span>
+            ) : (
+              <span class="pk-browser">
+                {c.icon ? <img class="pk-appicon" src={c.icon} alt="" /> : <span class="pk-appicon none" />}
+                {c.picture ? <img class="pk-avatar" src={c.picture} alt="" /> : c.sub && <span class="pk-avatar letter">{initial(c.name)}</span>}
+              </span>
+            )}
+            <span class="pk-name">{c.name}</span>
+            <small>{c.sub ?? ' '}</small>
+            {c.account && <small class="pk-account">{c.account}</small>}
+          </button>
         ))}
       </div>
     </div>

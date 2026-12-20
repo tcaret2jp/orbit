@@ -8,7 +8,7 @@ import * as M from '../shared/model'
 import { decideOpen, shouldGoHome, suggest, unreadFromTitle } from '../shared/logic'
 import { HistoryFile, StateFile } from './files'
 import { preparePartition } from './permissions'
-import { isDefaultBrowser, isHtmlFile, listBrowsers, makeDefaultBrowser, openBrowserSettings, openInBrowser } from './browsers'
+import { browserTargets, isDefaultBrowser, isHtmlFile, makeDefaultBrowser, openBrowserSettings, openInBrowser } from './browsers'
 
 const PAD = 8
 const PEEK_BAR = 36
@@ -348,12 +348,18 @@ export class Orbit {
       this.run({ type: 'addApp', name: '', url: normal, spaceId: this.state.activeSpaceId, favorite: false })
       return
     }
-    if (!this.state.apps[target.appId]) return
+    // A space: its first app's login (the one at the top of its sidebar).
+    const space = target.kind === 'space' ? this.state.spaces.find((sp) => sp.id === target.spaceId) : undefined
+    const appId = target.kind === 'space' ? space?.appIds.find((a) => this.state.apps[a]) : target.appId
+    if (!appId || !this.state.apps[appId]) return
     // chrome:// pages Electron has (chrome://gpu …) are allowed here only, because you typed them.
     if (!M.isWebUrl(normal) && !M.isChromeUrl(normal)) return
     this.closeOverlay()
     this.leaveHome()
-    const { state, id } = M.addTab(this.state, { appId: target.appId, url: normal })
+    // The new tab goes into the space you picked, or the space the app lives in (favorites: where you are).
+    const home = space ?? this.state.spaces.find((sp) => sp.appIds.includes(appId))
+    const base = home && home.id !== this.state.activeSpaceId ? M.selectSpace(this.state, home.id) : this.state
+    const { state, id } = M.addTab(base, { appId, url: normal })
     this.setState(state)
     this.ensureView(id)
   }
@@ -812,7 +818,7 @@ export class Orbit {
       const appId = current ? M.appIdOfView(this.state, current) : undefined
       return suggest(this.state, Object.fromEntries(this.info), this.history.forApp(appId), query, current)
     })
-    ipcMain.handle(CH.browsers, (e) => (this.isOwnUi(e.sender) ? listBrowsers().map(({ id, name }) => ({ id, name })) : []))
+    ipcMain.handle(CH.browsers, (e) => (this.isOwnUi(e.sender) ? browserTargets() : []))
     ipcMain.removeAllListeners(CH.peek)
     ipcMain.on(CH.peek, (e, url: string) => {
       // Only a page you can see, in its main frame, may open a Peek.

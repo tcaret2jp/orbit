@@ -137,7 +137,22 @@ export interface BrowserTarget {
   id: string
   /** e.g. "Chrome — 仕事" */
   name: string
+  /** Which browser (profiles of one browser share it), and its name: "chrome", "Chrome". */
+  browser: string
+  browserName: string
+  /** The profile's own name, when the browser has several. */
+  profile?: string
+  /** The account signed in to that profile (Chromium), to tell profiles apart. */
+  account?: string
+  /** The browser's app icon and the profile's picture, as data URLs. */
+  icon?: string
+  picture?: string
 }
 
 /** Where to open a URL picked in the command bar. */
-export type OpenTarget = { kind: 'app'; appId: string } | { kind: 'newApp' } | { kind: 'browser'; id: string }
+export type OpenTarget =
+  | { kind: 'app'; appId: string }
+  /** A space: a new tab there, with the login of its first app. */
+  | { kind: 'space'; spaceId: string }
+  | { kind: 'newApp' }
+  | { kind: 'browser'; id: string }

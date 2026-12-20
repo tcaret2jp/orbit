@@ -387,16 +387,24 @@ body.settings { overflow-y: auto; background: #fff; user-select: text; color: #1
 .swatch-custom span { display: flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 50%; border: 1px dashed #bbb; font-size: 13px; color: #666; pointer-events: none; background: conic-gradient(#fbd3e0, #fbf0c4, #cdeFe9, #cfe3f8, #dcd6f7, #fbd3e0); }
 .swatch-custom.on span { border: 2px solid #1a1a1a; color: transparent; }
 
-/* The "where to open?" window for links clicked in other apps (Orbit as the default browser): 21:9, the choices only. */
-body.picker-body { margin: 0; background: transparent; overflow: hidden; }
-.picker { box-sizing: border-box; height: 100vh; display: flex; flex-direction: column; padding: 14px; border-radius: 16px; background: #f7f7f9; border: 1px solid rgba(0, 0, 0, 0.12); outline: none; color: #222; overflow-y: auto; -webkit-app-region: drag; }
-.picker-grid { margin: auto 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
-.picker-tile { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; height: 96px; padding: 8px; border-radius: 12px; background: #fff; border: 1px solid rgba(0, 0, 0, 0.06); cursor: pointer; text-align: center; -webkit-app-region: no-drag; }
-.picker-tile.browser { background: #f4f5f8; }
-.picker-tile.on { background: #2f6fde; border-color: #2f6fde; color: #fff; }
-.picker-icon { display: flex; align-items: center; justify-content: center; height: 30px; }
-.picker-name { max-width: 100%; font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.picker-tile small { max-width: 100%; font-size: 11px; color: #888; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.picker-tile.on small { color: rgba(255, 255, 255, 0.85); }
-.picker-key { position: absolute; top: 6px; right: 8px; font-size: 10px; color: #aaa; }
-.picker-tile.on .picker-key { color: rgba(255, 255, 255, 0.8); }
+/* The "where to open?" window for links clicked in other apps (Orbit as the default browser): 21:9.
+   One row: each Orbit space, then each browser profile. */
+body.picker-body { margin: 0; background: transparent; overflow: hidden; font-family: -apple-system, BlinkMacSystemFont, 'Hiragino Sans', sans-serif; }
+.pk { box-sizing: border-box; height: 100vh; display: flex; align-items: center; padding: 0 18px; overflow-x: auto; overflow-y: hidden; border-radius: 18px; background: linear-gradient(160deg, #fbfbfd 0%, #eeeef4 100%); border: 1px solid rgba(0, 0, 0, 0.1); outline: none; color: #1d1d22; -webkit-app-region: drag; scrollbar-width: none; }
+.pk::-webkit-scrollbar { display: none; }
+.pk-row { display: flex; gap: 10px; margin: auto; padding: 10px 0; }
+.pk-tile { position: relative; flex: 0 0 116px; height: 168px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 7px; padding: 12px 8px; border: 0; border-radius: 18px; background: rgba(255, 255, 255, 0.8); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06), inset 0 0 0 1px rgba(0, 0, 0, 0.05); color: inherit; font: inherit; cursor: pointer; -webkit-app-region: no-drag; transition: transform 0.14s ease, box-shadow 0.14s ease, background 0.14s; }
+.pk-tile.gap { margin-left: 22px; }
+.pk-tile.gap::before { content: ''; position: absolute; left: -17px; top: 24px; bottom: 24px; width: 1px; background: rgba(0, 0, 0, 0.1); }
+.pk-tile:hover, .pk-tile.on { background: #fff; transform: translateY(-3px); box-shadow: 0 10px 24px rgba(30, 40, 90, 0.14), inset 0 0 0 2px #2f6fde; }
+.pk-tile:active { transform: translateY(-1px) scale(0.98); }
+.pk-emoji { display: flex; align-items: center; justify-content: center; width: 56px; height: 56px; border-radius: 16px; font-size: 30px; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.06); }
+.pk-browser { position: relative; width: 56px; height: 56px; }
+.pk-appicon { display: block; width: 56px; height: 56px; filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.18)); }
+.pk-appicon.none { border-radius: 14px; background: #dfe3ec; }
+.pk-avatar { position: absolute; right: -6px; bottom: -4px; width: 24px; height: 24px; border-radius: 50%; object-fit: cover; border: 2px solid #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2); }
+.pk-avatar.letter { display: flex; align-items: center; justify-content: center; background: linear-gradient(135deg, #b9c8ff, #dcb9ff); color: #2f2f55; font-size: 11px; font-weight: 700; }
+.pk-name { max-width: 100%; margin-top: 4px; font-size: 13px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pk-tile small { max-width: 100%; font-size: 10.5px; color: #8a8a94; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pk-tile kbd { position: absolute; top: 8px; right: 9px; font: 600 10px/1 -apple-system, sans-serif; color: #a3a3ad; }
+.pk-tile small.pk-account { margin-top: -5px; font-size: 9.5px; color: #a3a3ad; }
