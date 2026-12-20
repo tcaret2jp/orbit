@@ -96,6 +96,49 @@ function ringPath(rx: number, ry: number, half: 'back' | 'front'): string {
   return half === 'front' ? `M ${rx},0 A ${rx},${ry} 0 0,1 ${-rx},0` : `M ${-rx},0 A ${rx},${ry} 0 0,1 ${rx},0`
 }
 
+/** After this long with no pointer or key in the window, the Orbit screen stops moving. */
+const REST_AFTER_MS = 20000
+
+/**
+ * True while nobody is looking at the Orbit screen: the window is in the background, or nothing has
+ * moved in it for a while. The sky then holds still, so a window left open costs no CPU or GPU.
+ * Any pointer movement, key or coming back to the window sets it going again.
+ */
+function useResting(): boolean {
+  const [resting, setResting] = useState(() => !document.hasFocus())
+  useEffect(() => {
+    let timer: number | undefined
+    // Set straight away each time (setting the same value again costs nothing), so it can never get out of step.
+    const wake = () => {
+      if (!document.hasFocus()) return
+      setResting(false)
+      clearTimeout(timer)
+      timer = window.setTimeout(() => setResting(true), REST_AFTER_MS)
+    }
+    const sleep = () => {
+      clearTimeout(timer)
+      setResting(true)
+    }
+    wake()
+    addEventListener('focus', wake)
+    addEventListener('blur', sleep)
+    addEventListener('pointermove', wake, { passive: true })
+    addEventListener('pointerdown', wake, { passive: true })
+    addEventListener('keydown', wake)
+    addEventListener('wheel', wake, { passive: true })
+    return () => {
+      clearTimeout(timer)
+      removeEventListener('focus', wake)
+      removeEventListener('blur', sleep)
+      removeEventListener('pointermove', wake)
+      removeEventListener('pointerdown', wake)
+      removeEventListener('keydown', wake)
+      removeEventListener('wheel', wake)
+    }
+  }, [])
+  return resting
+}
+
 export function Stage({
   satellites,
   launching,
@@ -117,12 +160,9 @@ export function Stage({
   const els = useRef(new Map<string, HTMLButtonElement>())
   // Each satellite's angle; the one under the pointer stops where it is.
   const angles = useRef(new Map<string, number>())
-  const hoverRef = useRef<string | undefined>(undefined)
-  hoverRef.current = hover
   // The recommendation whose "which space?" menu is open, and where it opened (inside the stage).
   const [picking, setPicking] = useState<{ id: string; x: number; y: number }>()
-  const pickRef = useRef<string | undefined>(undefined)
-  pickRef.current = picking?.id
+  const resting = useResting()
 
   useEffect(() => {
     const el = root.current
@@ -139,46 +179,89 @@ export function Stage({
   const slots = placeSatellites(satellites.length)
   const key = satellites.map((s) => s.id).join(',')
 
-  // Move the satellites every frame. Done by hand (not CSS) so one can stop under the pointer
-  // and each knows whether it is in front of the planet or behind it.
+  // The satellites go round as Web Animations: one turn of keyframes each, played by the compositor, so moving
+  // them costs the page nothing frame to frame. One under the pointer (or with its menu open) pauses where it is.
+  const anims = useRef(new Map<string, Animation>())
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
+  /** Where a satellite is on its orbit now (radians). */
+  const angleOf = (id: string, i: number): number => {
+    const anim = anims.current.get(id)
+    const start = angles.current.get(id) ?? ((slots[i]?.phase ?? 0) + 0.25) * Math.PI * 2
+    if (!anim) return start
+    const ring = RINGS[slots[i]?.ring ?? 0]
+    return start + ((Number(anim.currentTime) || 0) / (ring.period * 1000)) * Math.PI * 2
+  }
+  // In front of the planet or behind it: z-index cannot be animated off the page, so it is set here, a few
+  // times a second (a satellite takes the best part of a minute to go round).
+  const layer = () =>
+    satellites.forEach((sat, i) => {
+      const el = els.current.get(sat.id)
+      const z = Math.sin(angleOf(sat.id, i)) > 0 ? '6' : '2'
+      if (el && el.style.zIndex !== z) el.style.zIndex = z
+    })
+
   useEffect(() => {
     const live = new Set(satellites.map((s) => s.id))
     for (const id of [...angles.current.keys()]) if (!live.has(id)) angles.current.delete(id)
-    if (!satellites.length) return
-    // With "reduce motion" on, and during the launch, the satellites hold still (placed once per change).
-    const still = launching || matchMedia('(prefers-reduced-motion: reduce)').matches
-    let frame = 0
-    let last = performance.now()
-    const tick = (now: number) => {
-      const dt = Math.min(0.05, (now - last) / 1000)
-      last = now
-      satellites.forEach((sat, i) => {
-        const el = els.current.get(sat.id)
-        const slot = slots[i]
-        if (!el || !slot) return
-        const ring = RINGS[slot.ring]
-        let a = angles.current.get(sat.id) ?? (slot.phase + 0.25) * Math.PI * 2
-        if (hoverRef.current !== sat.id && pickRef.current !== sat.id && !still) a += (dt / ring.period) * Math.PI * 2
-        angles.current.set(sat.id, a)
-        const rx = ring.r * S
-        const ry = rx * FLAT
-        const t = ring.tilt * DEG
+    const made = new Map<string, Animation>()
+    satellites.forEach((sat, i) => {
+      const el = els.current.get(sat.id)
+      const slot = slots[i]
+      if (!el || !slot) return
+      const ring = RINGS[slot.ring]
+      const a0 = angleOf(sat.id, i)
+      angles.current.set(sat.id, a0)
+      const rx = ring.r * S
+      const ry = rx * FLAT
+      const t = ring.tilt * DEG
+      const at = (a: number): Keyframe => {
         const lx = rx * Math.cos(a)
         const ly = ry * Math.sin(a)
         const x = cx + lx * Math.cos(t) - ly * Math.sin(t)
         const y = cy + lx * Math.sin(t) + ly * Math.cos(t)
         const near = (Math.sin(a) + 1) / 2 // 1 = nearest you, 0 = far side
-        el.style.setProperty('--x', `${x.toFixed(1)}px`)
-        el.style.setProperty('--y', `${y.toFixed(1)}px`)
-        el.style.setProperty('--depth', (0.7 + 0.3 * near).toFixed(3))
-        el.style.zIndex = near > 0.5 ? '6' : '2'
-        el.style.setProperty('--fade', (0.5 + 0.5 * near).toFixed(2))
-      })
-      if (!still) frame = requestAnimationFrame(tick)
+        return {
+          transform: `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) translate(-50%, -50%) scale(${(0.7 + 0.3 * near).toFixed(3)})`,
+          opacity: (0.5 + 0.5 * near).toFixed(3),
+        }
+      }
+      // 5° steps: the straight bits between them stray from the ellipse by well under a pixel.
+      const STEPS = 72
+      const frames = Array.from({ length: STEPS + 1 }, (_, k) => at(a0 + (k / STEPS) * Math.PI * 2))
+      // 30 moves a second, like the sky (see .stars in styles.css): slow enough that it looks the same.
+      const easing = `steps(${ring.period * 30})`
+      const anim = el.animate(frames, { duration: ring.period * 1000, iterations: Infinity, easing })
+      anim.pause()
+      made.set(sat.id, anim)
+    })
+    anims.current = made
+    layer()
+    return () => {
+      // Keep each satellite where it got to, for the next set of keyframes (window resized, apps changed).
+      satellites.forEach((sat, i) => angles.current.set(sat.id, angleOf(sat.id, i)))
+      for (const anim of made.values()) anim.cancel()
+      anims.current = new Map()
     }
-    frame = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(frame)
-  }, [key, launching, cx, cy, S])
+  }, [key, cx, cy, S])
+
+  // Play or pause: still during the launch, with "reduce motion" on, while the screen rests (see useResting),
+  // and the one being pointed at.
+  useEffect(() => {
+    const still = launching || resting || reduced
+    let moving = false
+    satellites.forEach((sat) => {
+      const anim = anims.current.get(sat.id)
+      if (!anim) return
+      const run = !still && hover !== sat.id && picking?.id !== sat.id
+      if (run && anim.playState !== 'running') anim.play()
+      if (!run && anim.playState === 'running') anim.pause()
+      moving ||= run
+    })
+    layer()
+    if (!moving) return
+    const timer = window.setInterval(layer, 250)
+    return () => clearInterval(timer)
+  }, [key, cx, cy, S, launching, resting, reduced, hover, picking?.id])
 
   const hoverRing = hover ? slots[satellites.findIndex((s) => s.id === hover)]?.ring : undefined
   const rings = (half: 'back' | 'front') => (
@@ -238,7 +321,7 @@ export function Stage({
   const pickSat = picking && satellites.find((s) => s.id === picking.id)
 
   return (
-    <div ref={root} class={`stage ${launching ? 'launching' : ''} ${hover ? 'pointing' : ''}`}>
+    <div ref={root} class={`stage ${launching ? 'launching' : ''} ${hover ? 'pointing' : ''} ${resting && !launching ? 'resting' : ''}`}>
       <div class="stage-drag" />
       <div class="starfield">
         <div class="stars far" style={{ boxShadow: FAR }} />

@@ -41,6 +41,14 @@ function trafficLights(sidebarHidden: boolean): { x: number; y: number } {
 
 type UiPage = 'index' | 'overlay' | 'settings' | 'picker'
 
+/** Background apps start one after another, this long apart at the least (and after the page on screen). */
+const WARM_GAP_MS = 600
+/** …but never wait longer than this for one app to finish loading before starting the next. */
+const WARM_WAIT_MS = 5000
+/** A tab (or a muted app) not looked at for this long is put to sleep: its page is closed until you come back. */
+const SLEEP_AFTER_MS = 20 * 60 * 1000
+const SLEEP_CHECK_MS = 60 * 1000
+
 /** The "where to open?" window: 21:9, this wide (its height follows). */
 const PICKER_WIDTH = 840
 
@@ -74,7 +82,8 @@ export class Orbit {
   private overlayView: WebContentsView
   private overlay: OverlayMode = { kind: 'none' }
   /** The sidebar sliding in over the page while it is hidden and you point at the left edge. */
-  private floatView: WebContentsView
+  /** Made only once the sidebar is hidden (most never hide it): one page fewer to run. */
+  private floatView: WebContentsView | undefined
   private floating = false
   private floatTimer: NodeJS.Timeout | undefined
   /** Orbit's own pages open as tabs (the settings tab), by view id. */
@@ -95,6 +104,15 @@ export class Orbit {
   private intro: number | undefined
   private introTimer: NodeJS.Timeout | undefined
   private runtimeTimer: NodeJS.Timeout | undefined
+  /** A state change only a page made (a tab's title or icon): sent to the UI a moment later, together. */
+  private stateTimer: NodeJS.Timeout | undefined
+  /** Background apps still waiting to start (see start). */
+  private warmTimer: NodeJS.Timeout | undefined
+  private sleepTimer: NodeJS.Timeout | undefined
+  /** When each view was last on screen, to put the ones long out of sight to sleep. */
+  private readonly seenAt = new Map<string, number>()
+  /** Updates for UI pages out of sight (the overlay, the floating sidebar), sent when they show. */
+  private readonly held = new Map<WebContents, Map<string, unknown>>()
   /** Called for every new page view, so features (notifications, extensions) can hook in. */
   readonly viewHooks: ((viewId: string, view: WebContentsView, partition: string) => void)[] = []
   readonly selectHooks: ((view: WebContentsView | undefined) => void)[] = []
@@ -137,11 +155,7 @@ export class Orbit {
       }
     })
 
-    this.floatView = new WebContentsView({
-      webPreferences: { preload: join(__dirname, '../preload/sidebar.js'), sandbox: true, contextIsolation: true, transparent: true },
-    })
-    this.floatView.setBackgroundColor('#00000000')
-    loadPage(this.floatView.webContents, 'index', { query: { float: '1' } })
+    if (this.state.settings.sidebarHidden) this.makeFloatView()
 
     this.win.on('resize', () => {
       this.layout()
@@ -161,9 +175,79 @@ export class Orbit {
   /** Load the pages. Call after features have added their hooks. */
   start(): void {
     this.show()
-    // Start every app in the background so logins stay warm and unread counts arrive.
-    for (const id of Object.keys(this.state.apps)) this.ensureView(id)
+    // Start every app in the background so logins stay warm and unread counts arrive: one after another,
+    // so the window (and the app on screen) come up first and the Mac is never loading them all at once.
+    this.warmTimer = setTimeout(() => this.warmNext(), WARM_GAP_MS)
+    this.sleepTimer = setInterval(() => this.sleepIdle(), SLEEP_CHECK_MS)
   }
+
+  /** Start the next background app that has no page yet; the one after it follows once this one has loaded. */
+  private warmNext(): void {
+    this.warmTimer = undefined
+    if (this.disposed) return
+    const id = Object.keys(this.state.apps).find((a) => !this.views.has(a) && !this.asleep.has(a))
+    if (!id) return
+    const view = this.ensureView(id)
+    // Whichever comes first (loaded, or waited long enough) starts the next app, once.
+    let done = false
+    const wc = view?.webContents
+    const next = () => {
+      if (done) return
+      done = true
+      clearTimeout(this.warmWait)
+      if (wc && !wc.isDestroyed()) wc.removeListener('did-stop-loading', next)
+      if (this.warmTimer || this.disposed) return
+      this.warmTimer = setTimeout(() => this.warmNext(), WARM_GAP_MS)
+    }
+    if (!wc) return next()
+    this.warmWait = setTimeout(next, WARM_WAIT_MS)
+    wc.once('did-stop-loading', next)
+  }
+
+  private warmWait: NodeJS.Timeout | undefined
+
+  /** Pages typed into since they last loaded: never put to sleep, what you typed would be lost. */
+  private readonly typed = new Set<string>()
+
+  /** Views put to sleep (their page closed); they wake when shown, and are not started in the background. */
+  private readonly asleep = new Set<string>()
+
+  /**
+   * Like Safari, close tabs long out of sight (apps stay awake for their unread counts and notifications).
+   * Their place in the sidebar stays, and they load again where they were when you open them.
+   * Never one that is playing sound or on screen.
+   */
+  private sleepIdle(): void {
+    if (this.disposed) return
+    const now = Date.now()
+    for (const id of [...this.asleep]) if (!this.state.tabs[id]) this.asleep.delete(id)
+    for (const [id, view] of [...this.views]) {
+      if (this.isVisible(id) || this.internal.has(id)) {
+        this.seenAt.set(id, now)
+        continue
+      }
+      // Apps stay awake for their unread counts and notifications; only tabs sleep.
+      if (!this.state.tabs[id]) continue
+      const wc = view.webContents
+      // Only what its address brings back: not a page you typed into (a form half filled), nor one that is no
+      // web address (about:blank filled in by its opener, a data: page).
+      const restorable = /^https?:/i.test(wc.getURL()) && !this.typed.has(id)
+      if (wc.isDestroyed() || !restorable || wc.isCurrentlyAudible() || wc.isDevToolsOpened()) {
+        this.seenAt.set(id, now)
+        continue
+      }
+      const seen = this.seenAt.get(id)
+      if (seen === undefined) {
+        this.seenAt.set(id, now)
+        continue
+      }
+      if (now - seen < SLEEP_AFTER_MS) continue
+      this.seenAt.delete(id)
+      this.asleep.add(id)
+      this.destroyView(id)
+    }
+  }
+
 
   get state(): State {
     return this.store.get()
@@ -192,10 +276,26 @@ export class Orbit {
     if (process.platform === 'darwin' && hiddenChanged) {
       this.win.setWindowButtonPosition(trafficLights(next.settings.sidebarHidden))
     }
-    // Pinning the sidebar back puts the floating one away.
+    // Pinning the sidebar back puts the floating one away; hiding it gets the floating one ready.
     if (hiddenChanged && !next.settings.sidebarHidden) this.setFloating(false)
+    if (hiddenChanged && next.settings.sidebarHidden) this.makeFloatView()
+    clearTimeout(this.stateTimer)
+    this.stateTimer = undefined
     this.broadcast(CH.state, next)
     if (reshow) this.show()
+  }
+
+  /**
+   * Save a change a page made on its own (a tab's title or icon), and send it to the UI a moment later,
+   * together with any others: some pages change their title many times a second.
+   */
+  private setStateQuietly(next: State): void {
+    this.store.set(next)
+    if (this.stateTimer) return
+    this.stateTimer = setTimeout(() => {
+      this.stateTimer = undefined
+      if (!this.disposed) this.broadcast(CH.state, this.state)
+    }, 150)
   }
 
   flush(): void {
@@ -219,6 +319,11 @@ export class Orbit {
     for (const hook of this.disposeHooks) hook()
     this.flush()
     clearTimeout(this.runtimeTimer)
+    clearTimeout(this.stateTimer)
+    clearTimeout(this.warmTimer)
+    clearTimeout(this.warmWait)
+    clearInterval(this.sleepTimer)
+    this.held.clear()
     clearTimeout(this.launchTimer)
     clearInterval(this.introTimer)
     clearInterval(this.floatTimer)
@@ -226,7 +331,7 @@ export class Orbit {
     for (const view of this.views.values()) if (!view.webContents.isDestroyed()) view.webContents.close()
     this.views.clear()
     if (!this.overlayView.webContents.isDestroyed()) this.overlayView.webContents.close()
-    if (!this.floatView.webContents.isDestroyed()) this.floatView.webContents.close()
+    if (this.floatView && !this.floatView.webContents.isDestroyed()) this.floatView.webContents.close()
     for (const ch of [CH.init, CH.suggest, CH.extensions, CH.browsers]) ipcMain.removeHandler(ch)
     for (const ch of [CH.cmd, CH.peek, CH.notify]) ipcMain.removeAllListeners(ch)
   }
@@ -255,6 +360,8 @@ export class Orbit {
   private ensureView(viewId: string): WebContentsView | undefined {
     const existing = this.views.get(viewId)
     if (existing) return existing
+    this.asleep.delete(viewId)
+    this.seenAt.set(viewId, Date.now())
     const page = M.internalPage(this.state.tabs[viewId]?.url)
     if (page) return this.createInternalView(viewId, page)
     const appId = M.appIdOfView(this.state, viewId)
@@ -520,6 +627,19 @@ export class Orbit {
     return true
   }
 
+  /** The floating sidebar's page, made the first time the sidebar is hidden, ready for when you point at the edge. */
+  private makeFloatView(): WebContentsView {
+    if (this.floatView) return this.floatView
+    const view = new WebContentsView({
+      webPreferences: { preload: join(__dirname, '../preload/sidebar.js'), sandbox: true, contextIsolation: true, transparent: true },
+    })
+    view.setBackgroundColor('#00000000')
+    loadPage(view.webContents, 'index', { query: { float: '1' } })
+    this.floatView = view
+    if (!this.win.isDestroyed()) this.layout()
+    return view
+  }
+
   /** Slide the sidebar in over the page (only while it is hidden), or take it away. */
   setFloating(show: boolean): void {
     const can = show && this.state.settings.sidebarHidden && !this.home && this.overlay.kind === 'none' && !this.disposed
@@ -527,7 +647,9 @@ export class Orbit {
     this.floating = can
     clearInterval(this.floatTimer)
     if (can) {
-      this.win.contentView.addChildView(this.floatView)
+      const floatView = this.makeFloatView()
+      this.release(floatView.webContents)
+      this.win.contentView.addChildView(floatView)
       this.layout()
       // If the pointer goes off without crossing the sidebar (no mouseleave there), slide it away all the same.
       let away = 0
@@ -535,14 +657,14 @@ export class Orbit {
         if (this.disposed || this.win.isDestroyed()) return clearInterval(this.floatTimer)
         const p = screen.getCursorScreenPoint()
         const c = this.win.getContentBounds()
-        const b = this.floatView.getBounds()
+        const b = floatView.getBounds()
         const inside = p.x >= c.x && p.x < c.x + b.width - 24 && p.y >= c.y + b.y && p.y < c.y + b.y + b.height
         away = inside ? 0 : away + 1
-        if (away === 3) void this.floatView.webContents.executeJavaScript(`window.dispatchEvent(new Event('orbit-float-leave'))`).catch(() => {})
+        if (away === 3) void floatView.webContents.executeJavaScript(`window.dispatchEvent(new Event('orbit-float-leave'))`).catch(() => {})
         // Should the slide-out never report back, take it away anyway.
         if (away >= 12) this.setFloating(false)
       }, 100)
-    } else if (!this.disposed) {
+    } else if (!this.disposed && this.floatView) {
       this.win.contentView.removeChildView(this.floatView)
     }
     this.scheduleRuntime()
@@ -566,23 +688,30 @@ export class Orbit {
       this.history.add(appId, url, wc.getTitle())
       if (this.state.tabs[viewId]) this.store.set(M.updateTab(this.state, viewId, { url }))
     }
-    wc.on('did-navigate', navigated)
+    wc.on('did-navigate', () => {
+      this.typed.delete(viewId)
+      navigated()
+    })
+    wc.on('before-input-event', (_e, input) => {
+      // A character, or a key that edits text (Backspace, Enter…); not shortcuts with ⌘ or Ctrl.
+      if (input.type === 'keyDown' && !input.meta && !input.control && (input.key.length === 1 || input.key === 'Backspace' || input.key === 'Delete' || input.key === 'Enter')) this.typed.add(viewId)
+    })
     wc.on('did-navigate-in-page', (_e, _url, isMainFrame) => isMainFrame && navigated())
     wc.on('did-start-loading', () => update({ loading: true }))
     wc.on('did-stop-loading', () => update({ loading: false }))
     wc.on('page-title-updated', (_e, title) => {
       update({ title, unread: unreadFromTitle(title) })
       this.history.setTitle(appId, wc.getURL(), title)
-      if (this.state.tabs[viewId]) this.setState(M.updateTab(this.state, viewId, { title }), false)
+      if (this.state.tabs[viewId] && this.state.tabs[viewId].title !== title) this.setStateQuietly(M.updateTab(this.state, viewId, { title }))
     })
     wc.on('page-favicon-updated', (_e, favicons) => {
       const favicon = favicons[0]
       if (!favicon) return
       update({ favicon })
       if (this.state.apps[viewId] && this.state.apps[viewId].favicon !== favicon) {
-        this.setState(M.updateApp(this.state, viewId, { favicon }), false)
-      } else if (this.state.tabs[viewId]) {
-        this.setState(M.updateTab(this.state, viewId, { favicon }), false)
+        this.setStateQuietly(M.updateApp(this.state, viewId, { favicon }))
+      } else if (this.state.tabs[viewId] && this.state.tabs[viewId].favicon !== favicon) {
+        this.setStateQuietly(M.updateTab(this.state, viewId, { favicon }))
       }
     })
     wc.setWindowOpenHandler(({ url, disposition }) => {
@@ -639,9 +768,13 @@ export class Orbit {
     this.views.delete(viewId)
     this.info.delete(viewId)
     this.notified.delete(viewId)
+    this.seenAt.delete(viewId)
+    this.typed.delete(viewId)
     if (!view.webContents.isDestroyed()) view.webContents.close()
     this.scheduleRuntime()
   }
+
+  private lastOnScreen: string | undefined
 
   /** Put the right views in the window. */
   show(): void {
@@ -653,13 +786,17 @@ export class Orbit {
       const view = this.ensureView(id)
       if (view) this.win.contentView.addChildView(view)
     }
-    if (this.floating) this.win.contentView.addChildView(this.floatView)
+    if (this.floating && this.floatView) this.win.contentView.addChildView(this.floatView)
     if (this.overlay.kind !== 'none') this.win.contentView.addChildView(this.overlayView)
     if (this.peek) this.win.contentView.addChildView(this.peek.view)
     this.layout()
     const activeId = this.activeViewId()
     const active = activeId ? this.views.get(activeId) : undefined
     if (this.win.isFocused()) for (const id of visible) this.notified.delete(id)
+    const now = Date.now()
+    // The views leaving the screen were seen until now (sleep counts from when you last looked).
+    for (const id of this.views.keys()) if (visible.includes(id) || id === this.lastOnScreen) this.seenAt.set(id, now)
+    this.lastOnScreen = visible[0]
     for (const hook of this.selectHooks) hook(active)
     if (this.overlay.kind === 'none' && active && this.win.isFocused()) active.webContents.focus()
     this.scheduleRuntime()
@@ -690,7 +827,7 @@ export class Orbit {
     const [w, h] = this.win.getContentSize()
     this.overlayView.setBounds({ x: 0, y: 0, width: w, height: h })
     // Room on the right of the floating sidebar for its shadow.
-    this.floatView.setBounds({ x: 0, y: TOP_BAR, width: Math.min(w, M.sidebarWidthFor(this.state.settings.sidebarWidth, w) + 24), height: Math.max(100, h - TOP_BAR) })
+    this.floatView?.setBounds({ x: 0, y: TOP_BAR, width: Math.min(w, M.sidebarWidthFor(this.state.settings.sidebarWidth, w) + 24), height: Math.max(100, h - TOP_BAR) })
     if (this.peek && this.overlay.kind === 'peek') {
       const f = this.peekRect()
       this.peek.view.setBounds({ x: f.x, y: f.y + PEEK_BAR, width: f.width, height: f.height - PEEK_BAR })
@@ -801,6 +938,7 @@ export class Orbit {
     this.setFloating(false)
     if (this.overlay.kind === 'peek' && mode.kind !== 'peek') this.closePeek()
     this.overlay = mode
+    this.release(this.overlayView.webContents)
     this.broadcast(CH.overlay, mode)
     this.win.contentView.addChildView(this.overlayView)
     if (this.peek) this.win.contentView.addChildView(this.peek.view)
@@ -873,11 +1011,33 @@ export class Orbit {
   private uiContents(): WebContents[] {
     const internal = [...this.internal].map((id) => this.views.get(id)?.webContents).filter((wc): wc is WebContents => !!wc)
     const picker = this.picker && !this.picker.isDestroyed() ? [this.picker.webContents] : []
-    return [this.win.webContents, this.overlayView.webContents, this.floatView.webContents, ...internal, ...picker]
+    const float = this.floatView ? [this.floatView.webContents] : []
+    return [this.win.webContents, this.overlayView.webContents, ...float, ...internal, ...picker]
   }
 
   private broadcast(channel: string, payload: unknown): void {
-    for (const wc of this.uiContents()) if (!wc.isDestroyed()) wc.send(channel, payload)
+    for (const wc of this.uiContents()) {
+      if (wc.isDestroyed()) continue
+      // The overlay and the floating sidebar are out of the window most of the time: they get only the newest
+      // state when they show, rather than drawing every change unseen. (Overlay modes always go at once.)
+      if (channel !== CH.overlay && this.outOfSight(wc)) {
+        const m = this.held.get(wc) ?? new Map<string, unknown>()
+        m.set(channel, payload)
+        this.held.set(wc, m)
+      } else wc.send(channel, payload)
+    }
+  }
+
+  private outOfSight(wc: WebContents): boolean {
+    return (wc === this.overlayView.webContents && this.overlay.kind === 'none') || (wc === this.floatView?.webContents && !this.floating)
+  }
+
+  /** Send what a UI page missed while out of sight; call as it comes into the window. */
+  private release(wc: WebContents): void {
+    const m = this.held.get(wc)
+    if (!m) return
+    this.held.delete(wc)
+    if (!wc.isDestroyed()) for (const [channel, payload] of m) wc.send(channel, payload)
   }
 
   // ---------- commands ----------

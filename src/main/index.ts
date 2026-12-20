@@ -1,5 +1,6 @@
-import { BrowserWindow, app, session } from 'electron'
+import { BrowserWindow, WebContentsView, app, session } from 'electron'
 import { pathToFileURL } from 'node:url'
+import { writeFileSync } from 'node:fs'
 import { isHtmlFile } from './browsers'
 import { Orbit } from './orbit'
 import { noteLaunch } from './launchlog'
@@ -114,6 +115,23 @@ if (!app.requestSingleInstanceLock()) {
 
 /** For screenshots in development: ORBIT_SELFTEST=split|peek|command|newtab|ext|settings opens that view after start. */
 function selfTest(o: Orbit): void {
+  // ORBIT_SHOT=/path/prefix: the window takes pictures of itself (no screen recording permission needed).
+  // Development only: a packaged Orbit never writes pictures of your pages to disk.
+  const shot = app.isPackaged ? undefined : process.env.ORBIT_SHOT
+  if (shot) {
+    // ORBIT_SHOT_AT=10,10.5 picks the moments (seconds after start); 6, 9 and 12 otherwise.
+    const times = (process.env.ORBIT_SHOT_AT ?? '6,9,12').split(',').map((t) => Math.round(Number(t) * 1000)).filter((t) => t > 0)
+    for (const at of times) {
+      setTimeout(() => {
+        if (o.win.isDestroyed()) return
+        void o.win.webContents.capturePage().then((img) => writeFileSync(`${shot}-${at / 1000}s.png`, img.toPNG())).catch((e) => console.error('ORBIT_SHOT', e))
+        // And each view in the window (pages, the overlay, the floating sidebar), on its own.
+        o.win.contentView.children.forEach((v, i) => {
+          if (v instanceof WebContentsView) void v.webContents.capturePage().then((img) => writeFileSync(`${shot}-${at / 1000}s-${i}.png`, img.toPNG())).catch((e) => console.error('ORBIT_SHOT', e))
+        })
+      }, at)
+    }
+  }
   const what = process.env.ORBIT_SELFTEST
   if (!what) return
   setTimeout(() => {
