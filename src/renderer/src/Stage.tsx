@@ -37,6 +37,8 @@ export interface Satellite {
   unread: number
   /** A recommended app you do not have yet (its address): picking it adds it and opens it. */
   suggest?: string
+  /** The space the app lives in (or the favorites), shown on the satellite so you know which app it is. */
+  space?: { icon: string; name: string }
 }
 
 /** Where a satellite was when you clicked it, so it can fly from there. */
@@ -213,7 +215,7 @@ export function Stage({
               if (el) els.current.set(sat.id, el)
               else els.current.delete(sat.id)
             }}
-            aria-label={sat.suggest ? `おすすめ：${sat.name} を追加して開く` : `${sat.name} を開く`}
+            aria-label={sat.suggest ? `おすすめ：${sat.name} を追加して開く` : `${sat.space ? `${sat.space.name}：` : ''}${sat.name} を開く`}
             class={`sat-app ${sat.suggest ? 'suggested' : ''} ${hover === sat.id ? 'hover' : ''} ${chosen === sat.id ? 'chosen' : ''}`}
             onMouseEnter={() => setHover(sat.id)}
             onMouseLeave={() => setHover((h) => (h === sat.id ? undefined : h))}
@@ -224,10 +226,15 @@ export function Stage({
           >
             <div class="sat-body" style={{ animationDelay: `${0.5 + i * 0.07}s` }}>
               <Favicon src={sat.favicon} label={sat.name} size={20} />
+              {sat.space && (
+                <span class="sat-space" aria-hidden="true">
+                  {sat.space.icon}
+                </span>
+              )}
               {sat.unread > 0 && <span class="sat-unread" />}
             </div>
             <div class="sat-label">
-              {sat.suggest && <span class="sat-tag">おすすめ</span>}
+              {sat.suggest ? <span class="sat-tag">おすすめ</span> : sat.space && <span class="sat-tag sat-tag-space">{sat.space.name}</span>}
               {sat.name}
             </div>
           </button>

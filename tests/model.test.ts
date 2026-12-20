@@ -358,3 +358,11 @@ describe('placing satellites on the orbits', () => {
     for (let n = 1; n < 20; n++) expect(per(n)[0]).toBeLessThanOrEqual(per(n + 1)[0])
   })
 })
+
+describe('window colour', () => {
+  it('is night sky on the Orbit screen and the space colour after it', () => {
+    const s = M.defaultState()
+    expect(M.windowColor(s, true)).toBe(M.STAGE_BG)
+    expect(M.windowColor(s)).toBe(s.spaces[0].color)
+  })
+})

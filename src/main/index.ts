@@ -67,6 +67,12 @@ function selfTest(o: Orbit): void {
       if (what === 'where') setTimeout(() => void o.overlayWebContents().executeJavaScript(`document.querySelector('.command input')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`).catch(() => {}), 1600)
     }
     if (what === 'space') o.run({ type: 'openOverlay', mode: { kind: 'editSpace', spaceId: o.state.activeSpaceId } })
+    if (what === 'empty') {
+      // Leave the start screen, then go to the last space (empty in the test data): no planet, just its colour.
+      const id = Object.keys(o.state.apps)[0]
+      if (id) o.run({ type: 'selectView', viewId: id })
+      setTimeout(() => o.run({ type: 'selectSpace', spaceId: o.state.spaces[o.state.spaces.length - 1].id }), 3000)
+    }
     if (what === 'narrow') {
       // The smallest window with the widest sidebar: nothing may spill under the page.
       o.run({ type: 'settings', patch: { sidebarWidth: 440 } })

@@ -46,9 +46,12 @@ export function withoutTabs(state: State): State {
   return { ...state, tabs: {}, spaces: state.spaces.map((s) => ({ ...s, tabIds: [] })), activeView, splitView: {} }
 }
 
+/** The night sky of the Orbit screen: also the window's colour until you leave it, so nothing pastel flashes first. */
+export const STAGE_BG = '#05050f'
+
 /** The colour behind everything, for the window itself (shown while it loads or resizes). */
-export function windowColor(state: State): string {
-  return activeSpace(state).color
+export function windowColor(state: State, home = false): string {
+  return home ? STAGE_BG : activeSpace(state).color
 }
 
 export const SIDEBAR_MIN = 180

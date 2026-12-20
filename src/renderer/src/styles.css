@@ -234,6 +234,9 @@ button.link { align-self: flex-start; border: none; background: none; padding: 0
 .sat-app.suggested .sat-body { background: radial-gradient(circle at 35% 30%, rgba(255, 255, 255, 0.78), rgba(205, 215, 255, 0.55)); box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.25), 0 0 12px rgba(170, 185, 255, 0.3); }
 .sat-app.suggested .sat-body::before { content: ''; position: absolute; inset: -5px; border-radius: 50%; border: 1px dashed rgba(200, 210, 255, 0.55); }
 .sat-app.suggested:not(.hover) .sat-body .favicon { opacity: 0.8; }
+/* The app's space, as its emoji on the icon's top-left and its name before the app name. */
+.sat-space { position: absolute; top: -7px; left: -7px; width: 18px; height: 18px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 11px; line-height: 1; background: rgba(14, 16, 40, 0.88); box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.35); pointer-events: none; }
+.sat-tag.sat-tag-space { color: #fff; background: rgba(255, 255, 255, 0.18); }
 .sat-tag { margin-right: 6px; padding: 1px 6px; border-radius: 999px; font-size: 10px; letter-spacing: 0.04em; color: #0b0d24; background: #ffe7a8; }
 
 .wordmark { position: absolute; left: 0; right: 0; bottom: 14%; font-size: 42px; font-weight: 300; letter-spacing: 0.32em; padding-left: 0.32em; display: flex; justify-content: center; pointer-events: none; }

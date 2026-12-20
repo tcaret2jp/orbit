@@ -4,7 +4,7 @@ import { render } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import type { Command } from '../../shared/ipc'
 import type { AppDef, Settings, State, ViewInfo } from '../../shared/types'
-import { activeSpace, byUse, currentView, internalPage, isLightColor, SIDEBAR_MAX, SIDEBAR_MIN, sidebarWidthFor } from '../../shared/model'
+import { activeSpace, byUse, currentView, internalPage, isLightColor, SIDEBAR_MAX, SIDEBAR_MIN, sidebarWidthFor, STAGE_BG } from '../../shared/model'
 import { recommendationsFor, siteOf } from '../../shared/recommend'
 import { Flyer, Stage, type Launch, type Satellite } from './Stage'
 import { Favicon, Icon } from './Icon'
@@ -472,14 +472,29 @@ function FloatRoot() {
 
 const MAX_SATELLITES = 12
 
-/** The apps that go round the planet: favorites, then the ones pinned in this space. */
+/** Where an app lives, shown on its satellite: its space (emoji and name), or the favorites shared by all. */
+function homeOf(state: State, appId: string): { icon: string; name: string } | undefined {
+  if (state.favoriteIds.includes(appId)) return { icon: '⭐', name: 'お気に入り' }
+  // An app pinned in more than one space shows the current one if it is there.
+  const here = activeSpace(state)
+  const space = here.appIds.includes(appId) ? here : state.spaces.find((s) => s.appIds.includes(appId))
+  return space ? { icon: space.icon, name: space.name } : undefined
+}
+
+/** The apps that go round the planet: yours from every space and the favorites, so you see everything at a glance. */
 function satellitesOf(snap: Snapshot, now: number): Satellite[] {
   const { state, runtime } = snap
-  const ids = [...state.favoriteIds, ...activeSpace(state).appIds.filter((id) => !state.favoriteIds.includes(id))]
+  const ids = [...new Set([...state.favoriteIds, ...state.spaces.flatMap((s) => s.appIds)])].filter((id) => state.apps[id])
   // Your apps, the ones you open most first. Up to 12 fit round the planet without crowding; the rest are a ⌘T away.
-  const mine: Satellite[] = byUse(state, ids.filter((id) => state.apps[id]), now)
+  const mine: Satellite[] = byUse(state, ids, now)
     .slice(0, MAX_SATELLITES)
-    .map((id) => ({ id, name: state.apps[id].name, favicon: runtime.views[id]?.favicon ?? state.apps[id].favicon, unread: runtime.views[id]?.unread ?? 0 }))
+    .map((id) => ({
+      id,
+      name: state.apps[id].name,
+      favicon: runtime.views[id]?.favicon ?? state.apps[id].favicon,
+      unread: runtime.views[id]?.unread ?? 0,
+      space: homeOf(state, id),
+    }))
   // While you have only a few, apps people open all day fill the sky as recommendations.
   const extra = recommendationsFor(state, RECOMMEND_UNTIL - mine.length).map((r) => ({
     id: `rec-${r.id}`,
@@ -517,7 +532,9 @@ function Root() {
   }, [home])
   if (!snap) return null
   const space = activeSpace(snap.state)
-  applySpaceColor(space.color)
+  // The Orbit screen is night sky to the edges; the space colour comes in with the deck when you leave it.
+  applySpaceColor(space.color, false)
+  document.body.style.background = home ? STAGE_BG : space.color
   const { sidebarHidden } = snap.state.settings
   const sidebarWidth = sidebarWidthOf(snap)
   // The toolbar across the top (with the URL) is there only while the sidebar is hidden.
@@ -525,16 +542,15 @@ function Root() {
   // The order is worked out once a window opens (not on every update), so satellites do not swap places under you.
   const satellites = satellitesOf(snap, openedAt.current)
   // The Orbit screen fills the window at first; after launch it shrinks into the page area, under the page.
-  const showStage = home || snap.runtime.launching || !currentView(snap.state)
+  // Only the start itself: a space with nothing to show is simply its pastel colour, with no planet.
+  const showStage = home || snap.runtime.launching
   const more = satellites.length >= MAX_SATELLITES ? ' ほかのアプリは ⌘T で。' : '（⌘T で探す）'
   const suggesting = satellites.some((s) => s.suggest)
   const hint = satellites.length
     ? suggesting
       ? '衛星を選んで、出発。点線の衛星はおすすめ（選ぶとこのスペースに追加）。'
       : `よく開くアプリほど内側の軌道に。選んで、出発。${more}`
-    : Object.keys(snap.state.apps).length
-      ? 'このスペースにはまだアプリがありません（⌘N で追加）'
-      : 'まずはアプリを追加（⌘N）'
+    : 'まずはアプリを追加（⌘N）'
   const slot = {
     top: `${topBar ? 40 : 8}px`,
     left: `${sidebarHidden ? 8 : sidebarWidth}px`,
@@ -553,7 +569,7 @@ function Root() {
             <Sidebar snap={snap} />
           ))}
         <div class={`stage-slot ${topBar ? '' : 'no-topbar'} ${sidebarHidden ? 'no-sidebar' : ''}`}>
-          {!showStage && !home && <div class="page-frame" />}
+          {!showStage && !home && currentView(snap.state) && <div class="page-frame" />}
         </div>
       </div>
       {showStage && (

@@ -106,7 +106,8 @@ export class Orbit {
       minHeight: 420,
       show: false,
       title: 'Orbit',
-      backgroundColor: M.windowColor(this.state),
+      // A new window opens on the Orbit screen: dark from the first frame.
+      backgroundColor: M.windowColor(this.state, true),
       ...(isMac ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: trafficLights(this.state.settings.sidebarHidden) } : {}),
       webPreferences: { preload: join(__dirname, '../preload/sidebar.js'), sandbox: true, contextIsolation: true },
     })
@@ -170,13 +171,13 @@ export class Orbit {
     }
     const spaceChanged = next.activeSpaceId !== this.state.activeSpaceId
     const hiddenChanged = next.settings.sidebarHidden !== this.state.settings.sidebarHidden
-    const colorChanged = M.windowColor(next) !== M.windowColor(this.state)
+    const colorChanged = M.windowColor(next, this.home) !== M.windowColor(this.state, this.home)
     const before = M.currentView(this.state)
     const after = M.currentView(next)
     if (!spaceChanged && before && after && before !== after) this.previousView.set(next.activeSpaceId, before)
     if (after !== before) this.focusedView = after
     this.store.set(next)
-    if (colorChanged) this.win.setBackgroundColor(M.windowColor(next))
+    if (colorChanged) this.win.setBackgroundColor(M.windowColor(next, this.home))
     if (process.platform === 'darwin' && hiddenChanged) {
       this.win.setWindowButtonPosition(trafficLights(next.settings.sidebarHidden))
     }
@@ -752,8 +753,8 @@ export class Orbit {
         if (this.home) {
           // Only leave the Orbit screen for something that can actually be shown.
           if (!s.apps[cmd.viewId] && !s.tabs[cmd.viewId]) break
-          this.leaveHome()
-          this.setState(M.selectView(s, cmd.viewId))
+          // The Orbit screen shows apps from every space: go to the app's own space.
+          this.goToView(cmd.viewId)
           break
         }
         const current = M.currentView(s)
@@ -902,6 +903,7 @@ export class Orbit {
     if (!this.home) return
     this.home = false
     this.launching = true
+    this.win.setBackgroundColor(M.windowColor(this.state))
     this.scheduleRuntime()
     clearTimeout(this.launchTimer)
     this.launchTimer = setTimeout(() => {
