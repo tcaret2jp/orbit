@@ -40,6 +40,9 @@ function trafficLights(sidebarHidden: boolean): { x: number; y: number } {
 
 type UiPage = 'index' | 'overlay' | 'settings' | 'picker'
 
+/** The "where to open?" window: 21:9, this wide (its height follows). */
+const PICKER_WIDTH = 840
+
 function rendererUrl(page: UiPage): { url?: string; file?: string } {
   const dev = process.env.ELECTRON_RENDERER_URL
   if (dev) return { url: `${dev}/${page}.html` }
@@ -372,12 +375,12 @@ export class Orbit {
       return
     }
     this.wasActive = BrowserWindow.getFocusedWindow() === this.win
-    const width = 400
-    const height = 460
-    const at = screen.getCursorScreenPoint()
-    const area = screen.getDisplayNearestPoint(at).workArea
-    const x = Math.round(Math.min(Math.max(at.x - width / 2, area.x + 8), area.x + area.width - width - 8))
-    const y = Math.round(Math.min(Math.max(at.y - 40, area.y + 8), area.y + area.height - height - 8))
+    // A window of its own, 21:9, in the middle of the screen you are on (not tied to Orbit's window).
+    const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea
+    const width = Math.min(PICKER_WIDTH, area.width - 32)
+    const height = Math.round((width * 9) / 21)
+    const x = Math.round(area.x + (area.width - width) / 2)
+    const y = Math.round(area.y + (area.height - height) / 2)
     const win = new BrowserWindow({
       width,
       height,

@@ -38,7 +38,7 @@ function Picker() {
     if (ready) box.current?.focus()
   }, [ready])
   useEffect(() => {
-    box.current?.querySelector('.result.on')?.scrollIntoView({ block: 'nearest' })
+    box.current?.querySelector('.picker-tile.on')?.scrollIntoView({ block: 'nearest' })
   }, [sel])
   if (!snap) return null
   const apps = orbitPlaces(snap).map((p) => ({
@@ -48,22 +48,27 @@ function Picker() {
   }))
   const places: Place[] = [
     ...apps,
-    { key: 'new', group: 'orbit', title: 'Orbit にアプリとして追加', target: { kind: 'newApp' } },
+    { key: 'new', group: 'orbit', title: 'アプリとして追加', subtitle: 'Orbit', target: { kind: 'newApp' } },
     ...browsers.map((b) => ({ key: `b:${b.id}`, group: 'browser' as const, title: b.name, target: { kind: 'browser' as const, id: b.id } })),
   ]
   const go = (p: Place | undefined) => p && orbit().send({ type: 'pickLink', url, target: p.target })
+  // Columns in the grid as laid out now, so ↑↓ move a row and ←→ one tile.
+  const cols = () => {
+    const grid = box.current?.querySelector('.picker-grid')
+    return grid ? Math.max(1, getComputedStyle(grid).gridTemplateColumns.split(' ').length) : 1
+  }
+  const step = (d: number) => setSel((s) => Math.min(Math.max(s + d, 0), places.length - 1))
   return (
     <div
       ref={box}
       class="picker"
       tabIndex={0}
+      aria-label={`どこで開く？ ${host(url)}`}
       onKeyDown={(e) => {
-        if (e.key === 'ArrowDown') {
+        const moves: Record<string, number> = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: cols(), ArrowUp: -cols() }
+        if (e.key in moves) {
           e.preventDefault()
-          setSel((s) => Math.min(s + 1, places.length - 1))
-        } else if (e.key === 'ArrowUp') {
-          e.preventDefault()
-          setSel((s) => Math.max(s - 1, 0))
+          step(moves[e.key])
         } else if (e.key === 'Enter') {
           e.preventDefault()
           go(places[sel])
@@ -76,25 +81,26 @@ function Picker() {
         }
       }}
     >
-      <div class="picker-head">
-        <strong>どこで開く？</strong>
-        <span class="picker-url" title={url}>
-          {host(url)}
-        </span>
-      </div>
-      <div class="results">
+      <div class="picker-grid" role="listbox">
         {places.map((p, i) => (
-          <div key={p.key}>
-            {(i === 0 || places[i - 1].group !== p.group) && <div class="group">{p.group === 'orbit' ? 'Orbit（アプリごとのログイン）' : 'ほかのブラウザ'}</div>}
-            <div class={`result ${i === sel ? 'on' : ''}`} onMouseEnter={() => setSel(i)} onClick={() => go(p)}>
-              {p.key === 'new' ? <Icon name="plus" /> : p.group === 'orbit' ? <Favicon src={p.favicon} label={p.title} /> : <Icon name="globe" />}
-              <span class="label">{p.title}</span>
-              <small>{[p.subtitle, i < 9 ? String(i + 1) : ''].filter(Boolean).join('　')}</small>
-            </div>
+          <div
+            key={p.key}
+            role="option"
+            aria-selected={i === sel}
+            class={`picker-tile ${p.group} ${i === sel ? 'on' : ''}`}
+            title={p.key === 'new' ? 'Orbit にアプリとして追加して開く' : p.group === 'orbit' ? `${p.title} のログインで開く` : `${p.title} で開く`}
+            onMouseEnter={() => setSel(i)}
+            onClick={() => go(p)}
+          >
+            {i < 9 && <span class="picker-key">{i + 1}</span>}
+            <span class="picker-icon">
+              {p.key === 'new' ? <Icon name="plus" size={22} /> : p.group === 'orbit' ? <Favicon src={p.favicon} label={p.title} size={28} /> : <Icon name="globe" size={24} />}
+            </span>
+            <span class="picker-name">{p.title}</span>
+            <small>{p.subtitle ?? (p.group === 'browser' ? 'ブラウザ' : '')}</small>
           </div>
         ))}
       </div>
-      <div class="picker-foot">↑↓ と Enter、数字キーで選ぶ・Esc で閉じる</div>
     </div>
   )
 }

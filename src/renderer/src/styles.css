@@ -387,13 +387,16 @@ body.settings { overflow-y: auto; background: #fff; user-select: text; color: #1
 .swatch-custom span { display: flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 50%; border: 1px dashed #bbb; font-size: 13px; color: #666; pointer-events: none; background: conic-gradient(#fbd3e0, #fbf0c4, #cdeFe9, #cfe3f8, #dcd6f7, #fbd3e0); }
 .swatch-custom.on span { border: 2px solid #1a1a1a; color: transparent; }
 
-/* The "where to open?" window for links clicked in other apps (Orbit as the default browser). */
+/* The "where to open?" window for links clicked in other apps (Orbit as the default browser): 21:9, the choices only. */
 body.picker-body { margin: 0; background: transparent; overflow: hidden; }
-.picker { box-sizing: border-box; height: 100vh; display: flex; flex-direction: column; padding: 10px; border-radius: 14px; background: rgba(255, 255, 255, 0.97); border: 1px solid rgba(0, 0, 0, 0.12); outline: none; font-size: 13px; color: #222; }
-.picker-head { display: flex; align-items: baseline; gap: 10px; padding: 4px 8px 8px; -webkit-app-region: drag; }
-.picker-head strong { font-size: 14px; flex: none; }
-.picker-url { color: #777; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.picker .results { flex: 1; max-height: none; }
-.picker .result { cursor: pointer; }
-.picker .result .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.picker-foot { padding: 8px 8px 2px; font-size: 11px; color: #999; border-top: 1px solid #eee; }
+.picker { box-sizing: border-box; height: 100vh; display: flex; flex-direction: column; padding: 14px; border-radius: 16px; background: #f7f7f9; border: 1px solid rgba(0, 0, 0, 0.12); outline: none; color: #222; overflow-y: auto; -webkit-app-region: drag; }
+.picker-grid { margin: auto 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.picker-tile { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; height: 96px; padding: 8px; border-radius: 12px; background: #fff; border: 1px solid rgba(0, 0, 0, 0.06); cursor: pointer; text-align: center; -webkit-app-region: no-drag; }
+.picker-tile.browser { background: #f4f5f8; }
+.picker-tile.on { background: #2f6fde; border-color: #2f6fde; color: #fff; }
+.picker-icon { display: flex; align-items: center; justify-content: center; height: 30px; }
+.picker-name { max-width: 100%; font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.picker-tile small { max-width: 100%; font-size: 11px; color: #888; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.picker-tile.on small { color: rgba(255, 255, 255, 0.85); }
+.picker-key { position: absolute; top: 6px; right: 8px; font-size: 10px; color: #aaa; }
+.picker-tile.on .picker-key { color: rgba(255, 255, 255, 0.8); }
