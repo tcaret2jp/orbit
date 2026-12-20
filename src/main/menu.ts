@@ -7,6 +7,7 @@ import * as M from '../shared/model'
 export function buildMenu(orbit: Orbit): void {
   const isMac = process.platform === 'darwin'
   const run = orbit.run.bind(orbit)
+  const openCommand = () => run({ type: 'openOverlay', mode: { kind: 'command', editUrl: false } })
   const spaces: MenuItemConstructorOptions[] = Array.from({ length: 9 }, (_, i) => ({
     label: `スペース ${i + 1}`,
     accelerator: `CmdOrCtrl+${i + 1}`,
@@ -24,7 +25,7 @@ export function buildMenu(orbit: Orbit): void {
             submenu: [
               { role: 'about' as const, label: 'Orbit について' },
               { type: 'separator' as const },
-              { label: '設定…', accelerator: 'Cmd+,', click: () => run({ type: 'openOverlay', mode: { kind: 'settings' } }) },
+              { label: '設定…', accelerator: 'Cmd+,', click: () => run({ type: 'openSettings' }) },
               { type: 'separator' as const },
               { role: 'hide' as const, label: 'Orbit を隠す' },
               { role: 'hideOthers' as const, label: 'ほかを隠す' },
@@ -52,7 +53,7 @@ export function buildMenu(orbit: Orbit): void {
             if (id && orbit.state.tabs[id]) run({ type: 'closeTab', tabId: id })
           },
         },
-        ...(isMac ? [] : [{ type: 'separator' as const }, { label: '設定…', accelerator: 'Ctrl+,', click: () => run({ type: 'openOverlay', mode: { kind: 'settings' } }) }, { role: 'quit' as const, label: '終了' }]),
+        ...(isMac ? [] : [{ type: 'separator' as const }, { label: '設定…', accelerator: 'Ctrl+,', click: () => run({ type: 'openSettings' }) }, { role: 'quit' as const, label: '終了' }]),
       ],
     },
     {
@@ -70,8 +71,9 @@ export function buildMenu(orbit: Orbit): void {
     {
       label: '表示',
       submenu: [
-        { label: 'アプリとタブを探す', accelerator: 'CmdOrCtrl+O', click: () => run({ type: 'openOverlay', mode: { kind: 'command', editUrl: false } }) },
-        { label: 'URL を変える', accelerator: 'CmdOrCtrl+L', click: () => run({ type: 'openOverlay', mode: { kind: 'command', editUrl: true } }) },
+        // One command bar for everything (apps, tabs, history, URLs, search), on ⌘T and also Control+T on a Mac.
+        { label: 'コマンドバー（アプリ・タブ・URL・検索）', accelerator: 'CmdOrCtrl+T', click: openCommand },
+        ...(isMac ? [{ label: 'コマンドバー', accelerator: 'Ctrl+T', visible: false, acceleratorWorksWhenHidden: true, click: openCommand }] : []),
         { type: 'separator' },
         { label: 'サイドバーを表示／隠す', accelerator: 'CmdOrCtrl+S', click: () => run({ type: 'toggleSidebar' }) },
         { label: 'Split View', accelerator: 'CmdOrCtrl+Shift+=', click: () => run({ type: 'toggleSplit' }) },

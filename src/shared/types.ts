@@ -19,7 +19,7 @@ export interface AppDef {
 /** A tab that a link opened in a new tab. It keeps the login of the app it came from. */
 export interface TempTab {
   id: string
-  /** The app whose login (partition) this tab uses. */
+  /** The app whose login (partition) this tab uses. '' for Orbit's own pages (orbit://settings). */
   appId: string
   url: string
   title?: string
@@ -45,11 +45,8 @@ export interface Settings {
   /** Mute every notification. */
   muteAll: boolean
   sidebarWidth: number
+  /** Hidden: the toolbar (with the URL) goes across the top, and the sidebar slides in only while you point at the left edge. */
   sidebarHidden: boolean
-  /** Arc's toolbar across the top of the window (URL in the middle). Off puts the URL in the sidebar. */
-  topBar: boolean
-  /** 'cosmos': the whole window as a dark space-exploration deck. 'arc': light, tinted with the space colour. */
-  theme: 'cosmos' | 'arc'
 }
 
 export interface State {
@@ -94,6 +91,10 @@ export interface RuntimeState {
   home: boolean
   /** The launch animation is playing, on the way from the Orbit screen to a page. */
   launching: boolean
+  /** The hidden sidebar is sliding in over the page (pointer at the left edge). */
+  floating: boolean
+  /** The window's content width, so every part of the UI can fit itself to it. */
+  windowWidth: number
 }
 
 export interface Rect {
@@ -110,7 +111,6 @@ export type OverlayMode =
   | { kind: 'addSpace' }
   | { kind: 'editApp'; appId: string }
   | { kind: 'editSpace'; spaceId: string }
-  | { kind: 'settings' }
   | { kind: 'peek'; url: string; title?: string; rect: Rect }
 
 export interface HistoryEntry {
@@ -120,8 +120,8 @@ export interface HistoryEntry {
 }
 
 export interface Suggestion {
-  kind: 'app' | 'tab' | 'history' | 'url'
-  /** View id for app or tab, url for history and url. */
+  kind: 'app' | 'tab' | 'history' | 'url' | 'search'
+  /** View id for app or tab, url for history, url and search. */
   target: string
   title: string
   subtitle: string
@@ -129,3 +129,13 @@ export interface Suggestion {
   /** For history: the app whose login to use. */
   appId?: string
 }
+
+/** Somewhere a link can open outside Orbit: another browser, in one of its profiles. */
+export interface BrowserTarget {
+  id: string
+  /** e.g. "Chrome — 仕事" */
+  name: string
+}
+
+/** Where to open a URL picked in the command bar. */
+export type OpenTarget = { kind: 'app'; appId: string } | { kind: 'newApp' } | { kind: 'browser'; id: string }

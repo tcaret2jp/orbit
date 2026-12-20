@@ -14,6 +14,7 @@ const api: OrbitApi = {
   send: (cmd: Command) => ipcRenderer.send(CH.cmd, cmd),
   suggest: (query) => ipcRenderer.invoke(CH.suggest, query),
   extensions: () => ipcRenderer.invoke(CH.extensions),
+  browsers: () => ipcRenderer.invoke(CH.browsers),
   onState: (cb) => listen(CH.state, cb),
   onRuntime: (cb) => listen(CH.runtime, cb),
   onOverlay: (cb) => listen(CH.overlay, cb),

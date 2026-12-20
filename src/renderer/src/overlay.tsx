@@ -1,10 +1,10 @@
-// The overlay above the pages: command bar, add/edit dialogs, settings and the Peek frame.
+// The overlay above the pages: command bar, add/edit dialogs and the Peek frame.
 import { render } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
-import type { Command, ExtensionInfo } from '../../shared/ipc'
-import type { OverlayMode, State, Suggestion } from '../../shared/types'
-import { activeSpace, currentView } from '../../shared/model'
-import { looksLikeUrl } from '../../shared/logic'
+import type { Command } from '../../shared/ipc'
+import type { BrowserTarget, OpenTarget, OverlayMode, State, Suggestion } from '../../shared/types'
+import { activeSpace, appIdOfView, currentView, internalPage, isColor, isWebUrl, normalizeUrl, SPACE_COLORS, viewsInSpace } from '../../shared/model'
+import { looksLikeUrl, searchUrl, SEARCH_ENGINES } from '../../shared/logic'
 import { Favicon, Icon } from './Icon'
 import { orbit, useOrbit, type Snapshot } from './store'
 import './styles.css'
@@ -27,21 +27,145 @@ const PRESETS: [string, string][] = [
   ['Figma', 'https://www.figma.com/'],
 ]
 
-const COLORS = ['#B8CCD0', '#C9C3EE', '#F3C9B6', '#BFE0C8', '#F2DFA7', '#E9C1D3', '#C6D6F2', '#D9D4CC']
+const COLORS = SPACE_COLORS
 
+/** A URL (typed, a search, or from history) on its way to be opened: where should it go? */
+interface Pending {
+  url: string
+  title: string
+}
+
+/** One place the "where to open" step offers. */
+interface Place {
+  key: string
+  group: 'orbit' | 'browser'
+  title: string
+  subtitle?: string
+  favicon?: string
+  target: OpenTarget
+}
+
+/** The apps to offer, the one you are in first, then this space's, then the rest. Each app is its own login. */
+function orbitPlaces(snap: Snapshot): Place[] {
+  const { state, runtime } = snap
+  const focused = runtime.focusedViewId ?? currentView(state)
+  const here = viewsInSpace(state, activeSpace(state))
+    .map((v) => appIdOfView(state, v))
+    .filter((a): a is string => !!a)
+  const own = focused ? appIdOfView(state, focused) : undefined
+  const order = [...new Set([...(own ? [own] : []), ...here, ...Object.keys(state.apps)])]
+  return order.map((id, i) => ({
+    key: `app:${id}`,
+    group: 'orbit' as const,
+    title: `${state.apps[id].name} のログインで開く`,
+    subtitle: i === 0 && own === id ? '今のアプリ・新しいタブ' : '新しいタブ',
+    favicon: runtime.views[id]?.favicon ?? state.apps[id].favicon,
+    target: { kind: 'app' as const, appId: id },
+  }))
+}
+
+function WhereStep({ snap, pending, onBack }: { snap: Snapshot; pending: Pending; onBack: () => void }) {
+  const [browsers, setBrowsers] = useState<BrowserTarget[]>([])
+  const [sel, setSel] = useState(0)
+  const box = useRef<HTMLDivElement>(null)
+  // Keep the row chosen with the arrow keys in sight.
+  useEffect(() => {
+    box.current?.querySelector('.result.on')?.scrollIntoView({ block: 'nearest' })
+  }, [sel])
+  useEffect(() => {
+    box.current?.focus()
+    void orbit()
+      .browsers()
+      .then(setBrowsers)
+  }, [])
+  const url = normalizeUrl(pending.url)
+  const web = isWebUrl(url)
+  const apps = orbitPlaces(snap)
+  const places: Place[] = [
+    ...(apps.length || !web
+      ? apps
+      : [{ key: 'new', group: 'orbit' as const, title: 'Orbit にアプリとして追加して開く', target: { kind: 'newApp' as const } }]),
+    // Other browsers only take web pages.
+    ...(web ? browsers.map((b) => ({ key: `b:${b.id}`, group: 'browser' as const, title: b.name, target: { kind: 'browser' as const, id: b.id } })) : []),
+  ]
+  const go = (p: Place | undefined) => p && send({ type: 'openIn', url: pending.url, target: p.target })
+  return (
+    <div
+      ref={box}
+      class="panel command where"
+      tabIndex={0}
+      onKeyDown={(e) => {
+        if (e.key === 'ArrowDown') {
+          e.preventDefault()
+          setSel((s) => Math.min(s + 1, places.length - 1))
+        } else if (e.key === 'ArrowUp') {
+          e.preventDefault()
+          setSel((s) => Math.max(s - 1, 0))
+        } else if (e.key === 'Enter') {
+          e.preventDefault()
+          go(places[sel])
+        } else if (e.key === 'ArrowLeft' || e.key === 'Backspace') {
+          e.preventDefault()
+          onBack()
+        } else if (/^[1-9]$/.test(e.key)) {
+          e.preventDefault()
+          go(places[Number(e.key) - 1])
+        }
+      }}
+    >
+      <div class="where-head">
+        <button class="icon" title="戻る (←)" onClick={onBack}>
+          <Icon name="back" />
+        </button>
+        <div class="where-what">
+          <strong>どこで開く？</strong>
+          <span class="label" title={url}>
+            {pending.title}
+          </span>
+        </div>
+      </div>
+      <div class="results">
+        {places.map((p, i) => (
+          <div key={p.key}>
+            {(i === 0 || places[i - 1].group !== p.group) && <div class="group">{p.group === 'orbit' ? 'Orbit（アプリごとのログイン）' : 'ほかのブラウザ'}</div>}
+            <div class={`result ${i === sel ? 'on' : ''}`} onMouseEnter={() => setSel(i)} onClick={() => go(p)}>
+              {p.group === 'orbit' ? <Favicon src={p.favicon} label={p.title} /> : <Icon name="globe" />}
+              <span class="label">{p.title}</span>
+              <small>{i < 9 ? `${p.subtitle ? `${p.subtitle}　` : ''}${i + 1}` : p.subtitle}</small>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+/**
+ * The command bar (⌘T / Control+T): apps, tabs and history, plus a typed URL or phrase to search.
+ * URLs and searches go on to a second step that asks where to open them, like Switchbar.
+ * With `editUrl` (clicking the URL) it changes the current tab's URL instead.
+ */
 function CommandBar({ snap, editUrl }: { snap: Snapshot; editUrl: boolean }) {
   const { state, runtime } = snap
-  const current = currentView(state)
+  const current = runtime.focusedViewId ?? currentView(state)
   const currentUrl = current ? (runtime.views[current]?.url ?? '') : ''
   const [query, setQuery] = useState(editUrl ? currentUrl : '')
   const [items, setItems] = useState<Suggestion[]>([])
+  /** The query `items` were found for: Enter never picks results of an older query. */
+  const [itemsFor, setItemsFor] = useState<string>()
   const [sel, setSel] = useState(0)
+  const [pending, setPending] = useState<Pending>()
   const input = useRef<HTMLInputElement>(null)
+  const list = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    list.current?.querySelector('.result.on')?.scrollIntoView({ block: 'nearest' })
+  }, [sel])
 
   useEffect(() => {
+    if (pending) return
     input.current?.focus()
     if (editUrl) input.current?.select()
-  }, [])
+  }, [pending])
   useEffect(() => {
     let alive = true
     // When editing the URL and nothing was typed yet, don't search for the whole URL.
@@ -51,6 +175,7 @@ function CommandBar({ snap, editUrl }: { snap: Snapshot; editUrl: boolean }) {
       .then((r) => {
         if (!alive) return
         setItems(r)
+        setItemsFor(query)
         setSel(0)
       })
     return () => {
@@ -58,56 +183,85 @@ function CommandBar({ snap, editUrl }: { snap: Snapshot; editUrl: boolean }) {
     }
   }, [query])
 
+  /** A URL or a search: Orbit's own pages open straight away, anything else asks where. */
+  const toOpen = (url: string, title: string) => {
+    if (internalPage(url)) send({ type: 'openIn', url, target: { kind: 'newApp' } })
+    else setPending({ url, title })
+  }
+
+  const choose = (pick: Suggestion) => {
+    if (editUrl || pick.kind === 'app' || pick.kind === 'tab') send({ type: 'pick', suggestion: pick })
+    else toOpen(pick.target, pick.kind === 'url' ? pick.target : pick.title)
+  }
+
   const submit = () => {
-    const pick = items[sel]
+    const pick = itemsFor === query ? items[sel] : undefined
     const typed = query.trim()
-    // In the URL field, Enter on the first row opens what was typed, in this app's login.
+    // In the URL field, Enter on the first row opens what was typed, in this tab.
     if (editUrl && typed && typed !== currentUrl && sel === 0 && looksLikeUrl(typed)) {
       send({ type: 'navigate', url: typed })
     } else if (pick) {
-      send({ type: 'pick', suggestion: pick })
+      choose(pick)
     } else if (editUrl && typed && typed !== currentUrl) {
       send({ type: 'navigate', url: typed })
+    } else if (typed && looksLikeUrl(typed)) {
+      toOpen(typed, typed)
+    } else if (typed && !editUrl && itemsFor !== query) {
+      // Results for this text are not in yet: search it (the first engine), as its first row would.
+      toOpen(searchUrl(SEARCH_ENGINES[0].id, typed)!, `「${typed}」を ${SEARCH_ENGINES[0].name} で検索`)
     } else {
       close()
     }
   }
 
+  const backdrop = (e: MouseEvent) => e.target === e.currentTarget && close()
   return (
-    <div class="backdrop palette" onMouseDown={(e) => e.target === e.currentTarget && close()}>
+    <div class="backdrop palette" onMouseDown={backdrop}>
       {/* A fixed-height slot in the middle of the window, so the bar stays put as results come and go. */}
-      <div class="palette-slot" onMouseDown={(e) => e.target === e.currentTarget && close()}>
-      <div class="panel command">
-        <input
-          ref={input}
-          value={query}
-          placeholder={editUrl ? 'URL を入力（このアプリのログインで開きます）' : 'アプリ・タブ・履歴を探す'}
-          onInput={(e) => setQuery((e.target as HTMLInputElement).value)}
-          onKeyDown={(e) => {
-            if (e.key === 'ArrowDown') {
-              e.preventDefault()
-              setSel((s) => Math.min(s + 1, items.length - 1))
-            } else if (e.key === 'ArrowUp') {
-              e.preventDefault()
-              setSel((s) => Math.max(s - 1, 0))
-            } else if (e.key === 'Enter' && !e.isComposing) {
-              e.preventDefault()
-              submit()
-            }
-          }}
-        />
-        {items.length > 0 && (
-          <div class="results">
-            {items.map((it, i) => (
-              <div key={it.kind + it.target} class={`result ${i === sel ? 'on' : ''}`} onMouseEnter={() => setSel(i)} onClick={() => send({ type: 'pick', suggestion: it })}>
-                {it.kind === 'history' ? <Icon name="history" /> : it.kind === 'url' ? <Icon name="arrow" /> : <Favicon src={it.favicon} label={it.title} />}
-                <span class="label">{it.title}</span>
-                <small>{it.kind === 'app' ? 'アプリ' : it.kind === 'tab' ? 'タブ' : it.kind === 'history' ? '履歴' : it.subtitle}</small>
+      <div class="palette-slot" onMouseDown={backdrop}>
+        {pending ? (
+          <WhereStep snap={snap} pending={pending} onBack={() => setPending(undefined)} />
+        ) : (
+          <div class="panel command">
+            <input
+              ref={input}
+              value={query}
+              placeholder={editUrl ? 'URL を入力（このタブで開きます）' : 'アプリ・タブ・履歴を探す、URL や検索語を入力'}
+              onInput={(e) => setQuery((e.target as HTMLInputElement).value)}
+              onKeyDown={(e) => {
+                if (e.key === 'ArrowDown') {
+                  e.preventDefault()
+                  setSel((s) => Math.min(s + 1, items.length - 1))
+                } else if (e.key === 'ArrowUp') {
+                  e.preventDefault()
+                  setSel((s) => Math.max(s - 1, 0))
+                } else if (e.key === 'Enter' && !e.isComposing) {
+                  e.preventDefault()
+                  submit()
+                }
+              }}
+            />
+            {items.length > 0 && (
+              <div class="results" ref={list}>
+                {items.map((it, i) => (
+                  <div key={it.kind + it.target} class={`result ${i === sel ? 'on' : ''}`} onMouseEnter={() => setSel(i)} onClick={() => choose(it)}>
+                    {it.kind === 'history' ? (
+                      <Icon name="history" />
+                    ) : it.kind === 'url' ? (
+                      <Icon name="arrow" />
+                    ) : it.kind === 'search' ? (
+                      <Icon name="search" />
+                    ) : (
+                      <Favicon src={it.favicon} label={it.title} />
+                    )}
+                    <span class="label">{it.title}</span>
+                    <small>{it.kind === 'app' ? 'アプリ' : it.kind === 'tab' ? 'タブ' : it.kind === 'history' ? '履歴' : it.subtitle}</small>
+                  </div>
+                ))}
               </div>
-            ))}
+            )}
           </div>
         )}
-      </div>
       </div>
     </div>
   )
@@ -258,109 +412,16 @@ function SpaceDialog({ state, spaceId, platform }: { state: State; spaceId?: str
       {hasPicker && <p class="note">アイコンをクリックすると絵文字ピッカーが開きます（{platform === 'darwin' ? '⌃⌘Space' : 'Win + .'} でも開けます）。</p>}
       <div class="swatches">
         {COLORS.map((c) => (
-          <button type="button" key={c} aria-label={c} class={c === color ? 'on' : ''} style={{ background: c }} onClick={() => setColor(c)} />
+          <button type="button" key={c} aria-label={c} title={c} class={c.toLowerCase() === color.toLowerCase() ? 'on' : ''} style={{ background: c }} onClick={() => setColor(c)} />
         ))}
+        {/* Any colour at all: the system colour picker. */}
+        <label class={`swatch-custom ${COLORS.some((c) => c.toLowerCase() === color.toLowerCase()) ? '' : 'on'}`} title="好きな色を選ぶ">
+          <input type="color" value={isColor(color) && color.length === 7 ? color : '#ffffff'} onInput={(e) => setColor((e.target as HTMLInputElement).value)} />
+          <span style={{ background: COLORS.some((c) => c.toLowerCase() === color.toLowerCase()) ? undefined : color }}>＋</span>
+        </label>
       </div>
+      <p class="note">パステルから選ぶか、＋ で好きな色に。</p>
     </Dialog>
-  )
-}
-
-function Extensions() {
-  const [list, setList] = useState<ExtensionInfo[]>([])
-  const [input, setInput] = useState('')
-  const snap = useOrbit()
-  const version = snap?.runtime.extensionsVersion
-  useEffect(() => {
-    void orbit().extensions().then(setList)
-  }, [version])
-  return (
-    <div class="extensions-settings">
-      <label>Chrome 拡張機能</label>
-      <div class="ext-list">
-        {list.length === 0 && <p class="note">まだありません。</p>}
-        {list.map((e) => (
-          <div class="ext-row" key={e.id}>
-            <Icon name="puzzle" size={14} />
-            <span>{e.name}</span>
-            <small>{e.version}</small>
-            <button type="button" onClick={() => send({ type: 'removeExtension', id: e.id })}>
-              削除
-            </button>
-          </div>
-        ))}
-      </div>
-      <div class="ext-add">
-        <input
-          value={input}
-          placeholder="ウェブストアの URL か ID"
-          
-          onInput={(e) => setInput((e.target as HTMLInputElement).value)}
-        />
-        <button
-          type="button"
-          onClick={() => {
-            if (input.trim()) send({ type: 'installExtension', idOrUrl: input })
-            setInput('')
-          }}
-        >
-          追加
-        </button>
-      </div>
-      <button type="button" class="link" onClick={() => send({ type: 'openWebStore' })}>
-        Chrome ウェブストアを開く
-      </button>
-      <p class="note">ウェブストアの「Chrome に追加」からも入れられます。すべてのアプリで使えます。Chrome と同じには動かない拡張機能もあります。</p>
-    </div>
-  )
-}
-
-function SettingsDialog({ state }: { state: State }) {
-  const s = state.settings
-  return (
-    <div class="backdrop center" onMouseDown={(e) => e.target === e.currentTarget && close()}>
-      <div class="panel dialog">
-        <h2>設定</h2>
-        <label class="check">
-          <input type="checkbox" checked={s.muteAll} onChange={(e) => send({ type: 'settings', patch: { muteAll: (e.target as HTMLInputElement).checked } })} />
-          すべての通知をミュート
-        </label>
-        <label>
-          見た目
-          <select value={s.theme} onChange={(e) => send({ type: 'settings', patch: { theme: (e.target as HTMLSelectElement).value as 'cosmos' | 'arc' } })}>
-            <option value="cosmos">探査（宇宙）</option>
-            <option value="arc">Arc 風（明るい）</option>
-          </select>
-        </label>
-        <label class="check">
-          <input type="checkbox" checked={s.topBar} onChange={(e) => send({ type: 'settings', patch: { topBar: (e.target as HTMLInputElement).checked } })} />
-          ツールバーを上に表示（オフで URL 欄をサイドバーに）
-        </label>
-        <label>
-          未読の表示
-          <select value={s.badgeStyle} onChange={(e) => send({ type: 'settings', patch: { badgeStyle: (e.target as HTMLSelectElement).value as 'dot' | 'number' } })}>
-            <option value="dot">ドット</option>
-            <option value="number">数字</option>
-          </select>
-        </label>
-        <label>
-          サイドバーの幅
-          <input
-            type="range"
-            min={200}
-            max={360}
-            step={10}
-            value={s.sidebarWidth}
-            onInput={(e) => send({ type: 'settings', patch: { sidebarWidth: Number((e.target as HTMLInputElement).value) } })}
-          />
-        </label>
-        <Extensions />
-        <div class="buttons">
-          <button type="button" class="primary" onClick={close}>
-            閉じる
-          </button>
-        </div>
-      </div>
-    </div>
   )
 }
 
@@ -393,9 +454,7 @@ function PeekFrame({ mode }: { mode: Extract<OverlayMode, { kind: 'peek' }> }) {
 function Overlay() {
   const snap = useOrbit()
   if (!snap) return null
-  const b = document.body
-  b.classList.toggle('cosmos', snap.state.settings.theme === 'cosmos')
-  b.style.setProperty('--space', activeSpace(snap.state).color)
+  document.body.style.setProperty('--space', activeSpace(snap.state).color)
   const mode = snap.overlay
   switch (mode.kind) {
     case 'command':
@@ -407,8 +466,6 @@ function Overlay() {
       return <SpaceDialog key="new" state={snap.state} platform={snap.runtime.platform} />
     case 'editSpace':
       return <SpaceDialog key={mode.spaceId} state={snap.state} spaceId={mode.spaceId} platform={snap.runtime.platform} />
-    case 'settings':
-      return <SettingsDialog state={snap.state} />
     case 'peek':
       return <PeekFrame mode={mode} />
     default:

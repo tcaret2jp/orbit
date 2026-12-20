@@ -177,13 +177,13 @@ describe('helpers', () => {
 })
 
 describe('command bar', () => {
-  it('ranks apps, then tabs, then history', () => {
+  it('ranks apps, then tabs, then history, then searches', () => {
     let { state, id: gh } = addApp(defaultState(), { name: 'GitHub', url: 'github.com' })
     const t = addTab(state, { appId: gh, url: 'https://github.com/pulls' })
     state = t.state
     const views = { [t.id]: { url: 'https://github.com/pulls', title: 'GitHub pulls', canGoBack: false, canGoForward: false, loading: false, unread: 0 } }
     const res = suggest(state, views, [{ url: 'https://github.com/issues', title: 'Issues', at: 1 }], 'git', gh)
-    expect(res.map((r) => r.kind)).toEqual(['app', 'tab', 'history'])
+    expect(res.map((r) => r.kind)).toEqual(['app', 'tab', 'history', 'search', 'search', 'search'])
   })
   it('offers to open a typed url in the current app', () => {
     const { state, id } = addApp(defaultState(), { name: 'X', url: 'x.com' })
@@ -204,11 +204,87 @@ describe('extensions', () => {
 describe('settings', () => {
   it('keeps only valid values and clamps the sidebar width', () => {
     const s = M.defaultState().settings
-    expect(s.topBar).toBe(true)
-    const bad = { topBar: 'yes', sidebarWidth: 9999, badgeStyle: 'huge', extra: 1 } as unknown as Partial<typeof s>
+    const bad = { topBar: false, theme: 'cosmos', sidebarWidth: 9999, badgeStyle: 'huge', extra: 1 } as unknown as Partial<typeof s>
     const next = M.patchSettings(s, bad)
     expect(next).toEqual({ ...s, sidebarWidth: 440 })
-    expect(M.patchSettings(s, { topBar: false }).topBar).toBe(false)
+  })
+
+  it('drops the old theme and toolbar settings from a saved state', () => {
+    const saved = { ...M.defaultState(), settings: { ...M.defaultState().settings, theme: 'cosmos', topBar: false } }
+    expect(Object.keys(M.normalize(saved).settings).sort()).toEqual(['badgeStyle', 'muteAll', 'sidebarHidden', 'sidebarWidth'])
+  })
+
+  it('shrinks the sidebar in a narrow window but keeps the saved width', () => {
+    expect(M.sidebarWidthFor(300, 1280)).toBe(300)
+    expect(M.sidebarWidthFor(400, 640)).toBe(640 - M.PAGE_MIN)
+    expect(M.sidebarWidthFor(400, 400)).toBe(M.SIDEBAR_MIN)
+  })
+})
+
+describe('first start', () => {
+  it('has one space, 👋 Default, in a pastel colour', () => {
+    const s = M.defaultState()
+    expect(s.spaces).toHaveLength(1)
+    expect(s.spaces[0]).toMatchObject({ name: 'Default', icon: '👋', color: M.SPACE_COLORS[0] })
+  })
+})
+
+describe('space colours', () => {
+  it('accepts any hex colour and refuses anything else', () => {
+    const s = M.defaultState()
+    const id = s.spaces[0].id
+    expect(M.updateSpace(s, id, { color: '#123abc' }).spaces[0].color).toBe('#123abc')
+    expect(M.updateSpace(s, id, { color: 'url(x)' }).spaces[0].color).toBe(s.spaces[0].color)
+    expect(M.addSpace(s, { name: 'B', color: 'red' }).state.spaces[1].color).toBe(M.SPACE_COLORS[1])
+    const broken = { ...s, spaces: [{ ...s.spaces[0], color: 'javascript:1' }] }
+    expect(M.normalize(broken).spaces[0].color).toBe(M.SPACE_COLORS[0])
+  })
+
+  it('tells light colours from dark ones', () => {
+    expect(M.isLightColor('#FBD3E0')).toBe(true)
+    expect(M.isLightColor('#1a1a2e')).toBe(false)
+  })
+})
+
+describe('settings tab', () => {
+  it('reads orbit:// and chrome:// settings URLs', () => {
+    expect(M.internalPage('orbit://settings')).toBe('settings')
+    expect(M.internalPage('chrome://settings/privacy')).toBe('settings')
+    expect(M.internalPage('chrome://extensions')).toBe('extensions')
+    expect(M.internalPage('orbit://extensions')).toBe('extensions')
+    expect(M.internalPage(M.internalUrl('extensions'))).toBe('extensions')
+    expect(M.internalPage(M.internalUrl('settings'))).toBe('settings')
+    expect(M.internalPage('chrome://gpu')).toBeUndefined()
+    expect(M.internalPage('https://settings.example')).toBeUndefined()
+    expect(M.isChromeUrl('chrome://gpu')).toBe(true)
+    expect(M.isChromeUrl('chrome://settings')).toBe(false)
+  })
+
+  it('opens one settings tab and goes back to it', () => {
+    const a = M.addApp(M.defaultState(), { name: 'A', url: 'https://a.example' })
+    const first = M.openSettingsTab(a.state, 'settings')
+    expect(first.created).toBe(true)
+    expect(M.currentView(first.state)).toBe(first.id)
+    expect(M.appIdOfView(first.state, first.id)).toBeUndefined()
+    const back = M.selectView(first.state, a.id)
+    const again = M.openSettingsTab(back, 'extensions')
+    expect(again.created).toBe(false)
+    expect(again.id).toBe(first.id)
+    expect(M.currentView(again.state)).toBe(first.id)
+    expect(again.state.tabs[first.id].url).toBe('orbit://settings#extensions')
+    expect(Object.keys(again.state.tabs)).toHaveLength(1)
+  })
+})
+
+describe('command bar search', () => {
+  it('offers searches for a phrase and a URL row for a URL', () => {
+    const s = M.defaultState()
+    const res = suggest(s, {}, [], 'iphone ケース')
+    const searches = res.filter((r) => r.kind === 'search')
+    expect(searches.map((r) => r.subtitle)).toEqual(['Google', 'Amazon', 'YouTube'])
+    expect(searches[0].target).toBe('https://www.google.com/search?q=iphone%20%E3%82%B1%E3%83%BC%E3%82%B9')
+    expect(suggest(s, {}, [], 'chrome://settings').some((r) => r.kind === 'url')).toBe(true)
+    expect(suggest(s, {}, [], 'example.com').some((r) => r.kind === 'search')).toBe(false)
   })
 })
 
@@ -221,15 +297,6 @@ describe('new window', () => {
     expect(fresh.spaces.every((sp) => sp.tabIds.length === 0)).toBe(true)
     expect(Object.values(fresh.activeView)).not.toContain(id)
     expect(fresh.apps).toEqual(state.apps)
-  })
-})
-
-describe('theme', () => {
-  it('defaults to cosmos and drops an unknown saved theme', () => {
-    expect(M.defaultState().settings.theme).toBe('cosmos')
-    const saved = { ...M.defaultState(), settings: { ...M.defaultState().settings, theme: 'neon' } }
-    expect(M.normalize(saved as unknown as Parameters<typeof M.normalize>[0]).settings.theme).toBe('cosmos')
-    expect(M.patchSettings(M.defaultState().settings, { theme: 'arc' }).theme).toBe('arc')
   })
 })
 

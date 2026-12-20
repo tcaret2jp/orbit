@@ -13,12 +13,15 @@ Biscuit のように**アプリごとにログインが分かれ**、見た目�
 | スペース（Biscuit のグループ） | サイドバー下のアイコン、⌘1〜9、2本指で横スワイプ、⌘G で追加 |
 | アプリ（ログインは別々） | ⌘N で追加。お気に入り（全スペース共通のタイル）か、スペースにピン留め。同じサービスを2つ足せば別アカウント |
 | 一時タブ | 新しいタブで開くリンク（⌘クリック、target=_blank）だけが区切り線の下に増える。普通のリンクは同じタブのまま。開いたアプリのログインを引き継ぐ。⌘W で閉じる |
-| コマンドバー | ⌘O でアプリ・タブ・履歴を探す、⌘L で今のタブの URL を変える（新規タブの ⌘T はない） |
+| コマンドバー | ⌘T（Mac は Control+T でも）でアプリ・タブ・履歴を探す。URL や検索語（Google・Amazon・YouTube）は「どこで開く？」で、Orbit のどのアプリのログインか、ほかのブラウザのどのプロフィールかを選ぶ（Switchbar 風。Enter 2回で今のアプリの新しいタブ）。URL 欄のクリックで今のタブの URL を変える |
+| 設定 | ⌘, か、コマンドバーに orbit://settings・chrome://settings・chrome://extensions。設定はサイドバーのタブとして開く |
+| サイドバー | ⌘S で隠す。隠している間だけ URL が上のツールバーに出て、左端に寄せるとサイドバーがページの上にスライドして出る（離れると戻る）。表示中は URL・🔗・拡張ボタンがサイドバーの上に |
+| 見た目 | Arc 風で固定。スペースの色はパステル12色か好きな色（暗い色なら文字は白）。狭いウインドウではサイドバーが縮み、ボタンを減らしてはみ出さない |
 | Split View | ⌘⇧= で直前のビューと左右に並べる |
 | Peek | Shift+クリックでリンクを重ねて表示、Esc で閉じる、「タブにする」 |
 | 通知・未読 | ページの通知を OS 通知に。未読はドットか数字、アプリ別ミュート・全体ミュート、Dock バッジ |
-| Chrome 拡張機能 | ウェブストアの「Chrome に追加」か、設定（⌘,）で URL / ID を入力。ボタンは URL 欄の右 |
-| その他 | ⌘S サイドバーを隠す、⌘[ ⌘] 戻る・進む、右クリックでアプリの編集・ミュート・削除 |
+| Chrome 拡張機能 | ウェブストアの「Chrome に追加」か、設定タブで URL / ID を入力。ボタンは URL 欄の右 |
+| その他 | ⌘[ ⌘] 戻る・進む、右クリックでアプリの編集・ミュート・削除。最初のスペースは 👋 Default |
 
 データは `~/Library/Application Support/Orbit/`（`state.json`・`history.json`・`Extensions/`）。
 
@@ -32,4 +35,4 @@ npm test
 npm run build:mac  # Mac で dmg を作る（署名なし）
 ```
 
-開発用の環境変数：`ORBIT_USER_DATA=<dir>` でデータの場所を変える、`ORBIT_SELFTEST=split|peek|command|newtab|ext|settings` で起動後にその画面を開く。
+開発用の環境変数：`ORBIT_USER_DATA=<dir>` でデータの場所を変える、`ORBIT_SELFTEST=split|peek|command|newtab|ext|settings|extensions|hidden|float|search|where|narrow|launch` で起動後にその画面を開く。

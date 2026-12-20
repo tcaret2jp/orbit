@@ -1,5 +1,5 @@
 // Messages between the window UI (sidebar, overlay) and the main process.
-import type { OverlayMode, RuntimeState, Settings, State, Suggestion } from './types'
+import type { BrowserTarget, OpenTarget, OverlayMode, RuntimeState, Settings, State, Suggestion } from './types'
 
 export type Command =
   | { type: 'selectView'; viewId: string }
@@ -31,6 +31,12 @@ export type Command =
   | { type: 'installExtension'; idOrUrl: string }
   | { type: 'removeExtension'; id: string }
   | { type: 'openWebStore' }
+  /** Open Orbit's settings tab (⌘,, orbit://settings, chrome://settings, chrome://extensions). */
+  | { type: 'openSettings'; page?: 'settings' | 'extensions' }
+  /** Open a URL picked in the command bar where you chose: an app's login (new tab), a new app, or another browser. */
+  | { type: 'openIn'; url: string; target: OpenTarget }
+  /** While the sidebar is hidden: slide it in over the page (pointer at the left edge), or put it away. */
+  | { type: 'floatSidebar'; show: boolean }
 
 export interface InitPayload {
   state: State
@@ -49,6 +55,8 @@ export interface OrbitApi {
   send(cmd: Command): void
   suggest(query: string): Promise<Suggestion[]>
   extensions(): Promise<ExtensionInfo[]>
+  /** Other browsers (and their profiles) a link can open in. */
+  browsers(): Promise<BrowserTarget[]>
   onState(cb: (s: State) => void): () => void
   onRuntime(cb: (r: RuntimeState) => void): () => void
   onOverlay(cb: (o: OverlayMode) => void): () => void
@@ -59,6 +67,7 @@ export const CH = {
   cmd: 'orbit:cmd',
   suggest: 'orbit:suggest',
   extensions: 'orbit:extensions',
+  browsers: 'orbit:browsers',
   state: 'orbit:state',
   runtime: 'orbit:runtime',
   overlay: 'orbit:overlay',

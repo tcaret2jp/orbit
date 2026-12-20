@@ -1,17 +1,18 @@
 // The main window: the sidebar UI, one WebContentsView per app or tab, and an overlay for dialogs.
-import { BrowserWindow, Menu, WebContents, WebContentsView, app, clipboard, ipcMain, shell } from 'electron'
+import { BrowserWindow, Menu, WebContents, WebContentsView, app, clipboard, ipcMain, screen, shell } from 'electron'
 import type { MenuItemConstructorOptions } from 'electron'
 import { join } from 'node:path'
 import { CH, type Command, type InitPayload } from '../shared/ipc'
-import type { OverlayMode, Rect, RuntimeState, State, ViewInfo } from '../shared/types'
+import type { OpenTarget, OverlayMode, Rect, RuntimeState, State, ViewInfo } from '../shared/types'
 import * as M from '../shared/model'
 import { decideOpen, shouldGoHome, suggest, unreadFromTitle } from '../shared/logic'
 import { HistoryFile, StateFile } from './files'
 import { preparePartition } from './permissions'
+import { listBrowsers, openInBrowser } from './browsers'
 
 const PAD = 8
 const PEEK_BAR = 36
-/** Height of the toolbar across the top of the window, when it is shown. */
+/** Height of the toolbar across the top of the window. It shows only while the sidebar is hidden. */
 export const TOP_BAR = 40
 
 /** How long the launch animation plays before the page shows, and how long the page takes to grow in. */
@@ -32,21 +33,30 @@ function growing(rect: Rect, area: Rect, t: number): Rect {
   }
 }
 
-/** Keeps the macOS window buttons centred in whichever bar holds them. */
-function trafficLights(topBar: boolean): { x: number; y: number } {
-  return topBar ? { x: 16, y: 13 } : { x: 16, y: 17 }
+/** Keeps the macOS window buttons centred in whichever bar holds them: the top bar, or the sidebar's own top row. */
+function trafficLights(sidebarHidden: boolean): { x: number; y: number } {
+  return sidebarHidden ? { x: 16, y: 13 } : { x: 16, y: 17 }
 }
 
-function rendererUrl(page: 'index' | 'overlay'): { url?: string; file?: string } {
+type UiPage = 'index' | 'overlay' | 'settings'
+
+function rendererUrl(page: UiPage): { url?: string; file?: string } {
   const dev = process.env.ELECTRON_RENDERER_URL
   if (dev) return { url: `${dev}/${page}.html` }
   return { file: join(__dirname, `../renderer/${page}.html`) }
 }
 
-function loadPage(wc: WebContents, page: 'index' | 'overlay'): void {
+/** Load one of Orbit's own pages. `query` and `hash` pick a mode (the floating sidebar) or a section. */
+function loadPage(wc: WebContents, page: UiPage, opts: { query?: Record<string, string>; hash?: string } = {}): void {
   const r = rendererUrl(page)
-  if (r.url) void wc.loadURL(r.url)
-  else void wc.loadFile(r.file!)
+  if (r.url) {
+    const u = new URL(r.url)
+    for (const [k, v] of Object.entries(opts.query ?? {})) u.searchParams.set(k, v)
+    if (opts.hash) u.hash = opts.hash
+    void wc.loadURL(u.toString())
+  } else {
+    void wc.loadFile(r.file!, { query: opts.query, hash: opts.hash })
+  }
 }
 
 export class Orbit {
@@ -59,6 +69,12 @@ export class Orbit {
   private readonly notified = new Map<string, number>()
   private overlayView: WebContentsView
   private overlay: OverlayMode = { kind: 'none' }
+  /** The sidebar sliding in over the page while it is hidden and you point at the left edge. */
+  private floatView: WebContentsView
+  private floating = false
+  private floatTimer: NodeJS.Timeout | undefined
+  /** Orbit's own pages open as tabs (the settings tab), by view id. */
+  private readonly internal = new Set<string>()
   /** The pane with keyboard focus when Split View is on. */
   private focusedView: string | undefined
   /** The view shown before the current one, per space; Split View opens it in the other pane. */
@@ -91,7 +107,7 @@ export class Orbit {
       show: false,
       title: 'Orbit',
       backgroundColor: M.windowColor(this.state),
-      ...(isMac ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: trafficLights(this.state.settings.topBar) } : {}),
+      ...(isMac ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: trafficLights(this.state.settings.sidebarHidden) } : {}),
       webPreferences: { preload: join(__dirname, '../preload/sidebar.js'), sandbox: true, contextIsolation: true },
     })
     loadPage(this.win.webContents, 'index')
@@ -109,7 +125,16 @@ export class Orbit {
       }
     })
 
-    this.win.on('resize', () => this.layout())
+    this.floatView = new WebContentsView({
+      webPreferences: { preload: join(__dirname, '../preload/sidebar.js'), sandbox: true, contextIsolation: true, transparent: true },
+    })
+    this.floatView.setBackgroundColor('#00000000')
+    loadPage(this.floatView.webContents, 'index', { query: { float: '1' } })
+
+    this.win.on('resize', () => {
+      this.layout()
+      this.scheduleRuntime()
+    })
     this.win.on('focus', () => {
       for (const id of [...this.notified.keys()]) if (this.isVisible(id)) this.notified.delete(id)
       this.scheduleRuntime()
@@ -144,7 +169,7 @@ export class Orbit {
       }
     }
     const spaceChanged = next.activeSpaceId !== this.state.activeSpaceId
-    const topBarChanged = next.settings.topBar !== this.state.settings.topBar
+    const hiddenChanged = next.settings.sidebarHidden !== this.state.settings.sidebarHidden
     const colorChanged = M.windowColor(next) !== M.windowColor(this.state)
     const before = M.currentView(this.state)
     const after = M.currentView(next)
@@ -152,9 +177,11 @@ export class Orbit {
     if (after !== before) this.focusedView = after
     this.store.set(next)
     if (colorChanged) this.win.setBackgroundColor(M.windowColor(next))
-    if (process.platform === 'darwin' && topBarChanged) {
-      this.win.setWindowButtonPosition(trafficLights(next.settings.topBar))
+    if (process.platform === 'darwin' && hiddenChanged) {
+      this.win.setWindowButtonPosition(trafficLights(next.settings.sidebarHidden))
     }
+    // Pinning the sidebar back puts the floating one away.
+    if (hiddenChanged && !next.settings.sidebarHidden) this.setFloating(false)
     this.broadcast(CH.state, next)
     if (reshow) this.show()
   }
@@ -175,11 +202,13 @@ export class Orbit {
     clearTimeout(this.runtimeTimer)
     clearTimeout(this.launchTimer)
     clearInterval(this.introTimer)
+    clearInterval(this.floatTimer)
     this.closePeek()
     for (const view of this.views.values()) if (!view.webContents.isDestroyed()) view.webContents.close()
     this.views.clear()
     if (!this.overlayView.webContents.isDestroyed()) this.overlayView.webContents.close()
-    for (const ch of [CH.init, CH.suggest, CH.extensions]) ipcMain.removeHandler(ch)
+    if (!this.floatView.webContents.isDestroyed()) this.floatView.webContents.close()
+    for (const ch of [CH.init, CH.suggest, CH.extensions, CH.browsers]) ipcMain.removeHandler(ch)
     for (const ch of [CH.cmd, CH.peek, CH.notify]) ipcMain.removeAllListeners(ch)
   }
 
@@ -207,6 +236,8 @@ export class Orbit {
   private ensureView(viewId: string): WebContentsView | undefined {
     const existing = this.views.get(viewId)
     if (existing) return existing
+    const page = M.internalPage(this.state.tabs[viewId]?.url)
+    if (page) return this.createInternalView(viewId, page)
     const appId = M.appIdOfView(this.state, viewId)
     if (!appId) return undefined
     const url = this.state.apps[viewId]?.url ?? this.state.tabs[viewId]?.url
@@ -230,6 +261,122 @@ export class Orbit {
     this.wireView(viewId, appId, view)
     for (const hook of this.viewHooks) hook(viewId, view, partition)
     return view
+  }
+
+  /** A tab showing one of Orbit's own pages (settings). It has no app login, extensions or notifications. */
+  private createInternalView(viewId: string, page: M.InternalPage): WebContentsView {
+    const view = new WebContentsView({
+      webPreferences: { preload: join(__dirname, '../preload/sidebar.js'), sandbox: true, contextIsolation: true },
+    })
+    view.setBorderRadius?.(9)
+    view.setBackgroundColor('#ffffff')
+    this.views.set(viewId, view)
+    this.internal.add(viewId)
+    const wc = view.webContents
+    loadPage(wc, 'settings', { hash: page === 'extensions' ? 'extensions' : undefined })
+    this.info.set(viewId, { url: M.internalUrl(page), title: '設定', canGoBack: false, canGoForward: false, loading: false, unread: 0 })
+    // Orbit's pages never go anywhere else; links in them open in the default browser.
+    wc.on('will-navigate', (e, url) => {
+      if (url !== wc.getURL()) e.preventDefault()
+    })
+    wc.setWindowOpenHandler(({ url }) => {
+      if (M.isWebUrl(url)) void shell.openExternal(url)
+      return { action: 'deny' }
+    })
+    wc.once('destroyed', () => {
+      this.internal.delete(viewId)
+      if (this.disposed || this.views.get(viewId) !== view) return
+      this.views.delete(viewId)
+      this.info.delete(viewId)
+      if (this.state.tabs[viewId]) this.setState(M.closeTab(this.state, viewId))
+    })
+    wc.on('focus', () => {
+      if (this.focusedView !== viewId) {
+        this.focusedView = viewId
+        this.scheduleRuntime()
+      }
+    })
+    this.scheduleRuntime()
+    return view
+  }
+
+  /** Show the settings tab (there is only one), scrolled to a section. */
+  openSettings(page: M.InternalPage = 'settings'): void {
+    this.closeOverlay()
+    this.leaveHome()
+    const { state, id, created } = M.openSettingsTab(this.state, page)
+    this.setState(state)
+    const view = this.ensureView(id)
+    if (!created && view) {
+      // Setting the same hash fires no hashchange, so ask the page to scroll itself as well.
+      const hash = page === 'extensions' ? 'extensions' : ''
+      void view.webContents.executeJavaScript(`history.replaceState(null, '', '#${hash}'); window.dispatchEvent(new Event('hashchange'))`).catch(() => {})
+      this.info.set(id, { ...this.info.get(id)!, url: M.internalUrl(page) })
+      this.scheduleRuntime()
+    }
+  }
+
+  /** The login a new tab should use: the app on screen, else the first app of this space, else any app. */
+  loginForNewTab(): string | undefined {
+    const s = this.state
+    const id = this.activeViewId() ?? M.currentView(s)
+    const own = id ? M.appIdOfView(s, id) : undefined
+    if (own) return own
+    const here = M.viewsInSpace(s, M.activeSpace(s)).map((v) => M.appIdOfView(s, v)).find((a): a is string => !!a)
+    return here ?? Object.keys(s.apps)[0]
+  }
+
+  /** Open a URL from the command bar where it was chosen to go. */
+  openIn(url: string, target: OpenTarget): void {
+    const page = M.internalPage(url)
+    if (page) return this.openSettings(page)
+    const normal = M.normalizeUrl(url)
+    if (target.kind === 'browser') {
+      this.closeOverlay()
+      openInBrowser(target.id, normal)
+      return
+    }
+    if (target.kind === 'newApp') {
+      if (!M.isWebUrl(normal)) return
+      this.run({ type: 'addApp', name: '', url: normal, spaceId: this.state.activeSpaceId, favorite: false })
+      return
+    }
+    if (!this.state.apps[target.appId]) return
+    // chrome:// pages Electron has (chrome://gpu …) are allowed here only, because you typed them.
+    if (!M.isWebUrl(normal) && !M.isChromeUrl(normal)) return
+    this.closeOverlay()
+    this.leaveHome()
+    const { state, id } = M.addTab(this.state, { appId: target.appId, url: normal })
+    this.setState(state)
+    this.ensureView(id)
+  }
+
+  /** Slide the sidebar in over the page (only while it is hidden), or take it away. */
+  setFloating(show: boolean): void {
+    const can = show && this.state.settings.sidebarHidden && !this.home && this.overlay.kind === 'none' && !this.disposed
+    if (can === this.floating) return
+    this.floating = can
+    clearInterval(this.floatTimer)
+    if (can) {
+      this.win.contentView.addChildView(this.floatView)
+      this.layout()
+      // If the pointer goes off without crossing the sidebar (no mouseleave there), slide it away all the same.
+      let away = 0
+      this.floatTimer = setInterval(() => {
+        if (this.disposed || this.win.isDestroyed()) return clearInterval(this.floatTimer)
+        const p = screen.getCursorScreenPoint()
+        const c = this.win.getContentBounds()
+        const b = this.floatView.getBounds()
+        const inside = p.x >= c.x && p.x < c.x + b.width - 24 && p.y >= c.y + b.y && p.y < c.y + b.y + b.height
+        away = inside ? 0 : away + 1
+        if (away === 3) void this.floatView.webContents.executeJavaScript(`window.dispatchEvent(new Event('orbit-float-leave'))`).catch(() => {})
+        // Should the slide-out never report back, take it away anyway.
+        if (away >= 12) this.setFloating(false)
+      }, 100)
+    } else if (!this.disposed) {
+      this.win.contentView.removeChildView(this.floatView)
+    }
+    this.scheduleRuntime()
   }
 
   private wireView(viewId: string, appId: string, view: WebContentsView): void {
@@ -337,6 +484,7 @@ export class Orbit {
       const view = this.ensureView(id)
       if (view) this.win.contentView.addChildView(view)
     }
+    if (this.floating) this.win.contentView.addChildView(this.floatView)
     if (this.overlay.kind !== 'none') this.win.contentView.addChildView(this.overlayView)
     if (this.peek) this.win.contentView.addChildView(this.peek.view)
     this.layout()
@@ -351,8 +499,8 @@ export class Orbit {
   contentRect(): { x: number; y: number; width: number; height: number } {
     const [w, h] = this.win.getContentSize()
     const s = this.state.settings
-    const left = s.sidebarHidden ? PAD : s.sidebarWidth
-    const top = s.topBar ? TOP_BAR : PAD
+    const left = s.sidebarHidden ? PAD : M.sidebarWidthFor(s.sidebarWidth, w)
+    const top = s.sidebarHidden ? TOP_BAR : PAD
     return { x: left, y: top, width: Math.max(100, w - left - PAD), height: Math.max(100, h - top - PAD) }
   }
 
@@ -372,6 +520,8 @@ export class Orbit {
     }
     const [w, h] = this.win.getContentSize()
     this.overlayView.setBounds({ x: 0, y: 0, width: w, height: h })
+    // Room on the right of the floating sidebar for its shadow.
+    this.floatView.setBounds({ x: 0, y: TOP_BAR, width: Math.min(w, M.sidebarWidthFor(this.state.settings.sidebarWidth, w) + 24), height: Math.max(100, h - TOP_BAR) })
     if (this.peek && this.overlay.kind === 'peek') {
       const f = this.peekRect()
       this.peek.view.setBounds({ x: f.x, y: f.y + PEEK_BAR, width: f.width, height: f.height - PEEK_BAR })
@@ -413,6 +563,10 @@ export class Orbit {
     if (this.preparedPartitions.has(partition)) return
     this.preparedPartitions.add(partition)
     for (const hook of this.partitionHooks) hook(session, appId)
+  }
+
+  overlayWebContents(): WebContents {
+    return this.overlayView.webContents
   }
 
   viewOf(viewId: string): WebContentsView | undefined {
@@ -475,6 +629,7 @@ export class Orbit {
   // ---------- overlay ----------
 
   openOverlay(mode: OverlayMode, focus = true): void {
+    this.setFloating(false)
     if (this.overlay.kind === 'peek' && mode.kind !== 'peek') this.closePeek()
     this.overlay = mode
     this.broadcast(CH.overlay, mode)
@@ -508,6 +663,8 @@ export class Orbit {
       extensionsVersion: this.extensionsVersion,
       home: this.home,
       launching: this.launching,
+      floating: this.floating,
+      windowWidth: this.win.isDestroyed() ? 0 : this.win.getContentSize()[0],
     }
   }
 
@@ -542,15 +699,21 @@ export class Orbit {
     if (process.platform === 'darwin') app.dock?.setBadge(this.unreadTotal() > 0 ? String(this.unreadTotal()) : '')
   }
 
+  /** Orbit's own UI: the window, the overlay, the floating sidebar and settings tabs. */
+  private uiContents(): WebContents[] {
+    const internal = [...this.internal].map((id) => this.views.get(id)?.webContents).filter((wc): wc is WebContents => !!wc)
+    return [this.win.webContents, this.overlayView.webContents, this.floatView.webContents, ...internal]
+  }
+
   private broadcast(channel: string, payload: unknown): void {
-    for (const wc of [this.win.webContents, this.overlayView.webContents]) if (!wc.isDestroyed()) wc.send(channel, payload)
+    for (const wc of this.uiContents()) if (!wc.isDestroyed()) wc.send(channel, payload)
   }
 
   // ---------- commands ----------
 
   private registerIpc(): void {
     // A new window (macOS reopen) replaces the old handlers.
-    for (const ch of [CH.init, CH.suggest]) ipcMain.removeHandler(ch)
+    for (const ch of [CH.init, CH.suggest, CH.browsers]) ipcMain.removeHandler(ch)
     ipcMain.removeAllListeners(CH.cmd)
     ipcMain.handle(CH.init, (e): InitPayload | undefined => {
       if (!this.isOwnUi(e.sender)) return undefined
@@ -562,6 +725,7 @@ export class Orbit {
       const appId = current ? M.appIdOfView(this.state, current) : undefined
       return suggest(this.state, Object.fromEntries(this.info), this.history.forApp(appId), query, current)
     })
+    ipcMain.handle(CH.browsers, (e) => (this.isOwnUi(e.sender) ? listBrowsers().map(({ id, name }) => ({ id, name })) : []))
     ipcMain.removeAllListeners(CH.peek)
     ipcMain.on(CH.peek, (e, url: string) => {
       // Only a page you can see, in its main frame, may open a Peek.
@@ -578,7 +742,7 @@ export class Orbit {
 
   /** Only Orbit's own sidebar and overlay may send commands or read state. */
   isOwnUi(wc: WebContents): boolean {
-    return !this.disposed && (wc === this.win.webContents || wc === this.overlayView.webContents)
+    return !this.disposed && this.uiContents().includes(wc)
   }
 
   run(cmd: Command): void {
@@ -625,6 +789,15 @@ export class Orbit {
         break
       case 'toggleSidebar':
         this.setState({ ...s, settings: { ...s.settings, sidebarHidden: !s.settings.sidebarHidden } })
+        break
+      case 'floatSidebar':
+        this.setFloating(cmd.show)
+        break
+      case 'openSettings':
+        this.openSettings(cmd.page)
+        break
+      case 'openIn':
+        if (typeof cmd.url === 'string' && cmd.target) this.openIn(cmd.url, cmd.target)
         break
       case 'openOverlay':
         this.openOverlay(cmd.mode)
@@ -760,6 +933,8 @@ export class Orbit {
 
   /** Open a URL in the current view, keeping its login. */
   private navigate(input: string): void {
+    const page = M.internalPage(input)
+    if (page) return this.openSettings(page)
     const url = M.normalizeUrl(input)
     if (!M.isWebUrl(url)) return
     if (this.home) {
@@ -769,6 +944,13 @@ export class Orbit {
       this.leaveHome()
       this.setState(M.selectView(this.state, target))
       void this.ensureView(target)?.webContents.loadURL(url)
+      return
+    }
+    const id = this.activeViewId()
+    // The settings tab is not a web page: a URL typed there opens as a new tab instead.
+    if (id && this.internal.has(id)) {
+      const login = this.loginForNewTab()
+      if (login) this.openIn(url, { kind: 'app', appId: login })
       return
     }
     void this.currentWebContents()?.loadURL(url)
@@ -817,7 +999,7 @@ export class Orbit {
     } else if (target === 'tab' && s.tabs[id]) {
       const tab = s.tabs[id]
       items.push(
-        { label: `${s.apps[tab.appId]?.name ?? ''} のログインで開いています`, enabled: false },
+        { label: M.internalPage(tab.url) ? 'Orbit の設定' : `${s.apps[tab.appId]?.name ?? ''} のログインで開いています`, enabled: false },
         { label: 'URL をコピー', click: () => clipboard.writeText(this.info.get(id)?.url ?? tab.url) },
         { label: 'Split View で開く', click: () => this.setState({ ...this.state, splitView: { ...this.state.splitView, [this.state.activeSpaceId]: id } }) },
         { type: 'separator' },

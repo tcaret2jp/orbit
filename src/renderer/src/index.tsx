@@ -1,17 +1,25 @@
 // The sidebar, laid out like Arc: controls, URL, favorites, the space's pinned apps, temp tabs, space switcher.
+// With ?float=1 this page is the hidden sidebar sliding in over the page instead.
 import { render } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import type { Command } from '../../shared/ipc'
 import type { AppDef, Settings, State, ViewInfo } from '../../shared/types'
-import { activeSpace, byUse, currentView, SIDEBAR_MAX, SIDEBAR_MIN } from '../../shared/model'
+import { activeSpace, byUse, currentView, internalPage, isLightColor, SIDEBAR_MAX, SIDEBAR_MIN, sidebarWidthFor } from '../../shared/model'
 import { recommendationsFor, siteOf } from '../../shared/recommend'
-import { Flyer, Stage, starField, type Launch, type Satellite } from './Stage'
+import { Flyer, Stage, type Launch, type Satellite } from './Stage'
 import { Favicon, Icon } from './Icon'
 import { hostOf, orbit, useOrbit, type Snapshot } from './store'
 import './styles.css'
 
 type ListName = 'favorites' | 'pinned' | 'tabs'
 const send = (cmd: Command) => orbit().send(cmd)
+const FLOAT = new URLSearchParams(location.search).has('float')
+
+/** The sidebar width drawn now: narrow windows shrink it so the page keeps room. */
+function sidebarWidthOf(snap: Snapshot): number {
+  const w = snap.runtime.windowWidth || window.innerWidth
+  return sidebarWidthFor(snap.state.settings.sidebarWidth, w)
+}
 
 function Unread({ n, settings }: { n: number; settings: Settings }) {
   if (n <= 0) return null
@@ -57,9 +65,9 @@ function urlOf(snap: Snapshot): string {
   return snap.runtime.views[id]?.url || snap.state.apps[id]?.url || snap.state.tabs[id]?.url || ''
 }
 
-function SidebarToggle() {
+function SidebarToggle({ pin }: { pin?: boolean }) {
   return (
-    <button class="icon" title="サイドバーを隠す・出す (⌘S)" onClick={() => send({ type: 'toggleSidebar' })}>
+    <button class="icon" title={pin ? 'サイドバーを固定する (⌘S)' : 'サイドバーを隠す・出す (⌘S)'} onClick={() => send({ type: 'toggleSidebar' })}>
       <Icon name="sidebar" />
     </button>
   )
@@ -67,7 +75,7 @@ function SidebarToggle() {
 
 function SplitButton({ on }: { on: boolean }) {
   return (
-    <button class={`icon ${on ? 'active' : ''}`} title="Split View (⌘⇧=)" onClick={() => send({ type: 'toggleSplit' })}>
+    <button class={`icon split-button ${on ? 'active' : ''}`} title="Split View (⌘⇧=)" onClick={() => send({ type: 'toggleSplit' })}>
       <Icon name="split" />
     </button>
   )
@@ -82,7 +90,7 @@ function NavButtons({ cur }: { cur: ViewInfo | undefined }) {
       <button class="icon" title="進む (⌘])" disabled={!cur?.canGoForward} onClick={() => send({ type: 'forward' })}>
         <Icon name="forward" />
       </button>
-      <button class="icon" title="再読み込み (⌘R)" onClick={() => send({ type: 'reload' })}>
+      <button class="icon reload-button" title="再読み込み (⌘R)" onClick={() => send({ type: 'reload' })}>
         <Icon name="reload" />
       </button>
     </>
@@ -90,14 +98,15 @@ function NavButtons({ cur }: { cur: ViewInfo | undefined }) {
 }
 
 function UrlButton({ snap }: { snap: Snapshot }) {
-  const { state, runtime } = snap
+  const { runtime } = snap
   const focused = focusedOf(snap)
   const cur = focused ? runtime.views[focused] : undefined
   const url = urlOf(snap)
+  const label = internalPage(url) ? url.replace(/#.*$/, '') : hostOf(url)
   return (
-    <button class="url" title="URL を変える (⌘L)" onClick={() => send({ type: 'openOverlay', mode: { kind: 'command', editUrl: true } })}>
-      {cur?.loading ? <span class="spinner" /> : <span class={`signal ${url ? 'live' : ''}`} aria-hidden="true" />}
-      <span class="label">{hostOf(url) || 'アプリを選ぶ'}</span>
+    <button class="url" title={url ? `${url}\nクリックで URL を変える` : 'URL を変える'} onClick={() => send({ type: 'openOverlay', mode: { kind: 'command', editUrl: true } })}>
+      {cur?.loading && <span class="spinner" />}
+      <span class="label">{label || 'アプリを選ぶ'}</span>
     </button>
   )
 }
@@ -140,16 +149,15 @@ function Extensions({ snap }: { snap: Snapshot }) {
   )
 }
 
-/** Arc's toolbar across the window: controls over the sidebar, the URL over the page, Split View at the right. */
+/** Arc's toolbar across the window, shown only while the sidebar is hidden: controls, the URL, Split View. */
 function TopBar({ snap }: { snap: Snapshot }) {
   const { state, runtime } = snap
   const focused = focusedOf(snap)
   const cur = focused ? runtime.views[focused] : undefined
   const isMac = runtime.platform === 'darwin'
-  const left = state.settings.sidebarHidden ? undefined : `${state.settings.sidebarWidth}px`
   return (
     <div class={`windowbar ${isMac ? 'mac' : ''}`}>
-      <div class="windowbar-left" style={{ width: left }}>
+      <div class="windowbar-left">
         <SidebarToggle />
         <span class="grow" />
         <NavButtons cur={cur} />
@@ -166,7 +174,8 @@ function TopBar({ snap }: { snap: Snapshot }) {
   )
 }
 
-function Sidebar({ snap }: { snap: Snapshot }) {
+/** The sidebar. `floating`: slid in over the page while hidden, without the URL (it stays in the top bar). */
+function Sidebar({ snap, floating = false }: { snap: Snapshot; floating?: boolean }) {
   const drag = useDrag()
   const wheel = useRef({ x: 0, t: 0 })
   const { state, runtime } = snap
@@ -181,6 +190,7 @@ function Sidebar({ snap }: { snap: Snapshot }) {
   const pinned = space.appIds.filter((id) => !state.favoriteIds.includes(id))
   const isMac = runtime.platform === 'darwin'
   const cur = focused ? info(focused) : undefined
+  const width = sidebarWidthOf(snap)
 
   // Two-finger swipe across the sidebar changes space, like Arc.
   const onWheel = (e: WheelEvent) => {
@@ -218,8 +228,12 @@ function Sidebar({ snap }: { snap: Snapshot }) {
   )
 
   return (
-    <div class={`sidebar ${isMac && !state.settings.topBar ? 'mac' : ''}`} style={{ width: `${state.settings.sidebarWidth}px` }} onWheel={onWheel}>
-      {!state.settings.topBar && (
+    <div class={`sidebar ${isMac && !floating ? 'mac' : ''} ${floating ? 'floating' : ''}`} style={{ width: `${width}px` }} onWheel={onWheel}>
+      {floating ? (
+        <div class="topbar">
+          <SidebarToggle pin />
+        </div>
+      ) : (
         <>
           <div class="topbar">
             <SidebarToggle />
@@ -228,6 +242,7 @@ function Sidebar({ snap }: { snap: Snapshot }) {
             <NavButtons cur={cur} />
           </div>
           <div class="urlbar">
+            <CopyUrl snap={snap} />
             <UrlButton snap={snap} />
             <Extensions snap={snap} />
           </div>
@@ -293,19 +308,18 @@ function Sidebar({ snap }: { snap: Snapshot }) {
           </button>
         )}
 
-        <div class="divider" {...drag('tabs', null, space.tabIds.length)}>
-          <span class="divider-sat" aria-hidden="true" />
-        </div>
+        <div class="divider" {...drag('tabs', null, space.tabIds.length)} />
 
         {space.tabIds.map((id, i) => {
           const tab = state.tabs[id]
           const v = info(id)
           const from = state.apps[tab.appId]?.name
+          const own = !!internalPage(tab.url)
           return (
             <div
               key={id}
               class={`row tab ${onClass(id)}`}
-              title={`${v?.title || tab.title || tab.url}\n${from} のログイン`}
+              title={own ? 'Orbit の設定' : `${v?.title || tab.title || tab.url}\n${from} のログイン`}
               onClick={() => send({ type: 'selectView', viewId: id })}
               onAuxClick={(e) => e.button === 1 && send({ type: 'closeTab', tabId: id })}
               onContextMenu={(e) => {
@@ -314,8 +328,8 @@ function Sidebar({ snap }: { snap: Snapshot }) {
               }}
               {...drag('tabs', id, i)}
             >
-              <Favicon src={v?.favicon ?? tab.favicon} label={v?.title || tab.title || hostOf(tab.url)} />
-              <span class="label">{v?.title || tab.title || hostOf(tab.url)}</span>
+              {own ? <Icon name="gear" /> : <Favicon src={v?.favicon ?? tab.favicon} label={v?.title || tab.title || hostOf(tab.url)} />}
+              <span class="label">{own ? '設定' : v?.title || tab.title || hostOf(tab.url)}</span>
               <Unread n={v?.unread ?? 0} settings={state.settings} />
               <button
                 class="icon close"
@@ -333,7 +347,7 @@ function Sidebar({ snap }: { snap: Snapshot }) {
       </div>
 
       <SpaceBar state={state} />
-      <Resizer width={state.settings.sidebarWidth} />
+      {!floating && <Resizer width={width} />}
     </div>
   )
 }
@@ -401,7 +415,6 @@ function SpaceBar({ state }: { state: State }) {
           }}
         >
           <span class="space-glyph">{s.icon}</span>
-          {s.id === state.activeSpaceId && <span class="space-orbit" aria-hidden="true" />}
         </button>
       ))}
       <button class="space add" title="スペースを追加 (⌘G)" onClick={() => send({ type: 'openOverlay', mode: { kind: 'addSpace' } })}>
@@ -411,25 +424,48 @@ function SpaceBar({ state }: { state: State }) {
   )
 }
 
-/** The theme lives on <body>: a class for the look and the space colour as --space for the glow. */
-export function applyTheme(theme: 'cosmos' | 'arc', spaceColor: string): void {
+/** The window is tinted with the space colour, like Arc; a dark colour gets light text. */
+export function applySpaceColor(color: string, paintBody = true): void {
   const b = document.body
-  b.classList.toggle('cosmos', theme === 'cosmos')
-  b.classList.toggle('arc', theme === 'arc')
-  b.style.setProperty('--space', spaceColor)
-  b.style.background = theme === 'arc' ? spaceColor : ''
+  b.style.setProperty('--space', color)
+  b.classList.toggle('dark', !isLightColor(color))
+  if (paintBody) b.style.background = color
 }
 
-const SKY_FAR = starField(260, 0, 3)
-const SKY_NEAR = starField(70, 0.5, 59)
-
-/** Stars behind the whole window: the sidebar and top bar float over them, the pages sit in front. */
-function Sky() {
+/**
+ * The hidden sidebar, slid in over the page. It slides away when the pointer leaves it; only ⌘S
+ * (or the pin button) brings the sidebar back for good.
+ */
+function FloatRoot() {
+  const snap = useOrbit()
+  const [phase, setPhase] = useState<'in' | 'out'>('in')
+  const [round, setRound] = useState(0)
+  const shown = snap?.runtime.floating ?? false
+  // Each time the main process shows this view again, slide in again.
+  useEffect(() => {
+    if (!shown) return
+    setPhase('in')
+    setRound((r) => r + 1)
+  }, [shown])
+  // The main process also notices a pointer that left without passing over the sidebar.
+  useEffect(() => {
+    const leave = () => setPhase('out')
+    window.addEventListener('orbit-float-leave', leave)
+    return () => window.removeEventListener('orbit-float-leave', leave)
+  }, [])
+  if (!snap) return null
+  applySpaceColor(activeSpace(snap.state).color, false)
   return (
-    <div class="sky" aria-hidden="true">
-      <div class="sky-nebula" />
-      <div class="sky-stars far" style={{ boxShadow: SKY_FAR }} />
-      <div class="sky-stars near" style={{ boxShadow: SKY_NEAR }} />
+    <div
+      key={round}
+      class={`float-wrap ${phase}`}
+      onMouseEnter={() => setPhase('in')}
+      onMouseLeave={() => setPhase('out')}
+      onAnimationEnd={(e) => {
+        if (phase === 'out' && e.target === e.currentTarget) send({ type: 'floatSidebar', show: false })
+      }}
+    >
+      <Sidebar snap={snap} floating />
     </div>
   )
 }
@@ -440,7 +476,7 @@ const MAX_SATELLITES = 12
 function satellitesOf(snap: Snapshot, now: number): Satellite[] {
   const { state, runtime } = snap
   const ids = [...state.favoriteIds, ...activeSpace(state).appIds.filter((id) => !state.favoriteIds.includes(id))]
-  // Your apps, the ones you open most first. Up to 12 fit round the planet without crowding; the rest are a ⌘O away.
+  // Your apps, the ones you open most first. Up to 12 fit round the planet without crowding; the rest are a ⌘T away.
   const mine: Satellite[] = byUse(state, ids.filter((id) => state.apps[id]), now)
     .slice(0, MAX_SATELLITES)
     .map((id) => ({ id, name: state.apps[id].name, favicon: runtime.views[id]?.favicon ?? state.apps[id].favicon, unread: runtime.views[id]?.unread ?? 0 }))
@@ -481,14 +517,16 @@ function Root() {
   }, [home])
   if (!snap) return null
   const space = activeSpace(snap.state)
-  applyTheme(snap.state.settings.theme, space.color)
-  const cosmos = snap.state.settings.theme === 'cosmos'
-  const { topBar, sidebarHidden, sidebarWidth } = snap.state.settings
+  applySpaceColor(space.color)
+  const { sidebarHidden } = snap.state.settings
+  const sidebarWidth = sidebarWidthOf(snap)
+  // The toolbar across the top (with the URL) is there only while the sidebar is hidden.
+  const topBar = sidebarHidden
   // The order is worked out once a window opens (not on every update), so satellites do not swap places under you.
   const satellites = satellitesOf(snap, openedAt.current)
   // The Orbit screen fills the window at first; after launch it shrinks into the page area, under the page.
   const showStage = home || snap.runtime.launching || !currentView(snap.state)
-  const more = satellites.length >= MAX_SATELLITES ? ' ほかのアプリは ⌘O で。' : '（⌘O で探す）'
+  const more = satellites.length >= MAX_SATELLITES ? ' ほかのアプリは ⌘T で。' : '（⌘T で探す）'
   const suggesting = satellites.some((s) => s.suggest)
   const hint = satellites.length
     ? suggesting
@@ -505,12 +543,12 @@ function Root() {
   }
   return (
     <div class={`window ${home ? 'at-home' : ''} ${assembling ? 'assembling' : ''}`}>
-      {cosmos && <Sky />}
       {!home && topBar && <TopBar snap={snap} />}
       <div class="below">
         {!home &&
           (sidebarHidden ? (
-            <div class="peek-edge" onMouseEnter={() => send({ type: 'toggleSidebar' })} title="サイドバーを出す" />
+            // Pointing at the left edge slides the sidebar in over the page; it does not pin it back.
+            <div class="peek-edge" onMouseEnter={() => send({ type: 'floatSidebar', show: true })} />
           ) : (
             <Sidebar snap={snap} />
           ))}
@@ -551,4 +589,5 @@ function Root() {
   )
 }
 
-render(<Root />, document.getElementById('root')!)
+if (FLOAT) document.body.classList.add('float')
+render(FLOAT ? <FloatRoot /> : <Root />, document.getElementById('root')!)

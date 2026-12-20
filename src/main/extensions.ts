@@ -194,8 +194,7 @@ export function setupExtensions(o: Orbit): void {
         o.notifyExtensionsChanged()
       })()
     } else if (cmd.type === 'openWebStore') {
-      const id = o.activeViewId()
-      const appId = id ? (o.state.apps[id] ? id : o.state.tabs[id]?.appId) : undefined
+      const appId = o.loginForNewTab()
       o.closeOverlay()
       if (appId) o.openTab(appId, STORE_URL)
     } else {

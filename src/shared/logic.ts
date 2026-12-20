@@ -1,6 +1,18 @@
 // Small pure helpers used by the main process: links, unread counts and the command bar.
 import type { HistoryEntry, State, Suggestion, ViewInfo } from './types'
-import { activeSpace, appIdOfView, viewsInSpace } from './model'
+import { activeSpace, appIdOfView, internalPage, viewsInSpace } from './model'
+
+/** Where a typed phrase can be searched. `{q}` is replaced by the encoded phrase. */
+export const SEARCH_ENGINES: { id: string; name: string; url: string }[] = [
+  { id: 'google', name: 'Google', url: 'https://www.google.com/search?q={q}' },
+  { id: 'amazon', name: 'Amazon', url: 'https://www.amazon.co.jp/s?k={q}' },
+  { id: 'youtube', name: 'YouTube', url: 'https://www.youtube.com/results?search_query={q}' },
+]
+
+export function searchUrl(engineId: string, phrase: string): string | undefined {
+  const e = SEARCH_ENGINES.find((x) => x.id === engineId)
+  return e ? e.url.replace('{q}', encodeURIComponent(phrase.trim())) : undefined
+}
 
 /**
  * What to do when a page opens a link outside the current tab.
@@ -40,7 +52,7 @@ function score(text: string, query: string): number {
 
 /**
  * Command bar suggestions: apps first, then open tabs, then the history of the current app.
- * There is no "search the web in a new tab": like Biscuit, pages open inside an app.
+ * A typed URL or phrase also offers to open or search it; where it opens is chosen next.
  */
 export function suggest(
   state: State,
@@ -52,6 +64,7 @@ export function suggest(
 ): Suggestion[] {
   const q = query.trim()
   const out: { s: Suggestion; rank: number }[] = []
+  const searches: Suggestion[] = []
   const space = activeSpace(state)
   const here = new Set(viewsInSpace(state, space))
 
@@ -89,13 +102,23 @@ export function suggest(
       if (seen.size >= limit) break
     }
     if (looksLikeUrl(q)) {
-      out.push({ s: { kind: 'url', target: q, title: q, subtitle: 'この URL を開く', appId }, rank: 25 })
+      const inside = internalPage(q)
+      out.push({ s: { kind: 'url', target: q, title: q, subtitle: inside ? 'Orbit の設定' : 'URL を開く', appId }, rank: 25 })
+    } else {
+      // Anything else can be searched, and then opened wherever you choose (Switchbar style).
+      for (const e of SEARCH_ENGINES) {
+        searches.push({ kind: 'search', target: searchUrl(e.id, q)!, title: `「${q}」を ${e.name} で検索`, subtitle: e.name, appId })
+      }
     }
   }
-  return out
-    .sort((a, b) => b.rank - a.rank)
-    .slice(0, limit)
-    .map((x) => x.s)
+  // Searches come last and always have room.
+  return [
+    ...out
+      .sort((a, b) => b.rank - a.rank)
+      .slice(0, Math.max(0, limit - searches.length))
+      .map((x) => x.s),
+    ...searches,
+  ]
 }
 
 export function looksLikeUrl(text: string): boolean {
