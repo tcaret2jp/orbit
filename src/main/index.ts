@@ -1,4 +1,6 @@
 import { BrowserWindow, app, session } from 'electron'
+import { pathToFileURL } from 'node:url'
+import { isHtmlFile } from './browsers'
 import { Orbit } from './orbit'
 import { buildMenu } from './menu'
 import { setupNotifications } from './notifications'
@@ -24,6 +26,14 @@ app.on('will-finish-launching', () => {
   app.on('open-url', (e, url) => {
     e.preventDefault()
     openLink(url)
+  })
+  // An HTML file opened with Orbit (it is listed as a browser for them): ask which browser shows it.
+  app.on('open-file', (e, path) => {
+    e.preventDefault()
+    const url = pathToFileURL(path).href
+    // Anything but an HTML file is not Orbit's to open (and must not start Orbit with no window).
+    if (isHtmlFile(url)) openLink(url)
+    else if (orbit && !orbit.win.isDestroyed()) orbit.win.show()
   })
 })
 

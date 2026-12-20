@@ -8,7 +8,7 @@ import * as M from '../shared/model'
 import { decideOpen, shouldGoHome, suggest, unreadFromTitle } from '../shared/logic'
 import { HistoryFile, StateFile } from './files'
 import { preparePartition } from './permissions'
-import { isDefaultBrowser, listBrowsers, makeDefaultBrowser, openInBrowser } from './browsers'
+import { isDefaultBrowser, isHtmlFile, listBrowsers, makeDefaultBrowser, openBrowserSettings, openInBrowser } from './browsers'
 
 const PAD = 8
 const PEEK_BAR = 36
@@ -368,7 +368,8 @@ export class Orbit {
    * near the pointer, like Switchbar. Choosing closes it; another browser opens without Orbit coming forward.
    */
   askWhere(url: string): void {
-    if (this.disposed || !M.isWebUrl(url)) return
+    // A web link, or a local HTML file (Orbit is the default browser, so files come here too).
+    if (this.disposed || !(M.isWebUrl(url) || isHtmlFile(url))) return
     // One question at a time: links that come meanwhile wait their turn, none is lost.
     if (this.picker && !this.picker.isDestroyed()) {
       this.linkQueue.push(url)
@@ -887,9 +888,12 @@ export class Orbit {
         const url = this.picker?.isDestroyed() === false ? this.pickerUrl : undefined
         // Only the link the window was opened for, never another URL sent in its name.
         if (!url || url !== cmd.url) break
+        // A local file only goes to another browser: Orbit's apps are for websites.
+        const file = isHtmlFile(url)
+        if (file && cmd.target.kind !== 'browser') break
         const more = this.closePicker()
         if (cmd.target.kind === 'browser') {
-          openInBrowser(cmd.target.id, url)
+          openInBrowser(cmd.target.id, url, { htmlFile: file })
           // Back to what you were doing: Orbit stays out of the way unless it was in front already.
           if (process.platform === 'darwin' && !this.wasActive && !more) app.hide()
           break
@@ -901,6 +905,10 @@ export class Orbit {
       }
       case 'closePicker':
         if (!this.closePicker() && process.platform === 'darwin' && !this.wasActive) app.hide()
+        break
+      case 'openBrowserSettings':
+        openBrowserSettings()
+        for (const ms of [3000, 10000, 30000]) setTimeout(() => this.scheduleRuntime(), ms)
         break
       case 'makeDefaultBrowser':
         makeDefaultBrowser()

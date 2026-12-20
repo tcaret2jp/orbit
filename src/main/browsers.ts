@@ -99,15 +99,31 @@ export function listBrowsers(): Found[] {
   return out
 }
 
-/** Open a URL in the browser (and profile) with this id. Only web pages leave Orbit. */
-export function openInBrowser(id: string, url: string): boolean {
+/** A local HTML file (what macOS hands Orbit as a browser), the only kind of file that may leave Orbit. */
+export function isHtmlFile(url: string): boolean {
+  try {
+    const u = new URL(url)
+    return u.protocol === 'file:' && /\.(x?html?|shtml)$/i.test(u.pathname)
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Open a URL in the browser (and profile) with this id. Web pages only, unless `htmlFile` allows a local
+ * HTML file (from the "where to open?" window, for a file macOS opened with Orbit).
+ */
+export function openInBrowser(id: string, url: string, opts: { htmlFile?: boolean } = {}): boolean {
   let protocol = ''
   try {
     protocol = new URL(url).protocol
   } catch {
     return false
   }
-  if (protocol !== 'https:' && protocol !== 'http:') return false
+  const file = protocol === 'file:' && !!opts.htmlFile && isHtmlFile(url)
+  if (protocol !== 'https:' && protocol !== 'http:' && !file) return false
+  // "The default browser" would hand a file to whatever opens HTML files (an editor, or Orbit again).
+  if (file && id === 'default') return false
   const target = listBrowsers().find((b) => b.id === id)
   if (!target) return false
   target.open(url)
@@ -130,6 +146,11 @@ function takesAnyWebLink(): boolean {
   } catch {
     return false
   }
+}
+
+/** Open the system's own default-browser setting (macOS: Desktop & Dock). */
+export function openBrowserSettings(): void {
+  if (process.platform === 'darwin') void shell.openExternal('x-apple.systempreferences:com.apple.Desktop-Settings.extension')
 }
 
 /** Ask to become the default browser. On macOS the system shows its own "use Orbit?" question. */

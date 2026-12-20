@@ -69,6 +69,11 @@ function DefaultBrowser() {
           <button type="button" onClick={() => send({ type: 'makeDefaultBrowser' })}>
             Orbit を既定のブラウザにする
           </button>
+          {snap?.runtime.platform === 'darwin' && (
+            <button type="button" class="link" onClick={() => send({ type: 'openBrowserSettings' })}>
+              うまくいかないときは、システム設定の「デスクトップと Dock」→「デフォルトの Web ブラウザ」で Orbit を選ぶ
+            </button>
+          )}
           <p class="note">ほかのアプリでリンクを押すたびに、Orbit のどのアプリ（ログイン）か、ほかのどのブラウザで開くかを選べます。</p>
         </>
       )}

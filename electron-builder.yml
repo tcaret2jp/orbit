@@ -7,12 +7,20 @@ files:
   - package.json
 mac:
   category: public.app-category.productivity
+  # macOS lists an app as a web browser (System Settings > Desktop & Dock) only if it also opens HTML
+  # documents, not just http/https links. An HTML file opened with Orbit asks which browser to use.
+  extendInfo:
+    CFBundleDocumentTypes:
+      - CFBundleTypeName: HTML document
+        CFBundleTypeRole: Viewer
+        LSHandlerRank: Alternate
+        LSItemContentTypes: [public.html, public.xhtml]
   target:
     - target: dmg
       arch: [arm64]
 linux:
   target: [AppImage]
-# Orbit can be the default browser: it takes web links and asks where to open them.
+# Orbit can be the default browser: it takes web links (and HTML files) and asks where to open them.
 protocols:
   - name: Web
     schemes: [http, https]

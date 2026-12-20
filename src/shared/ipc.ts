@@ -40,6 +40,8 @@ export type Command =
   | { type: 'closePicker' }
   /** Ask the system to make Orbit the default browser (macOS asks you to confirm). */
   | { type: 'makeDefaultBrowser' }
+  /** macOS: open System Settings where the default web browser is chosen. */
+  | { type: 'openBrowserSettings' }
   /** While the sidebar is hidden: slide it in over the page (pointer at the left edge), or put it away. */
   | { type: 'floatSidebar'; show: boolean }
 

@@ -11,7 +11,10 @@ const url = new URLSearchParams(location.search).get('url') ?? ''
 
 function host(u: string): string {
   try {
-    return new URL(u).host
+    const p = new URL(u)
+    // A local HTML file: its name.
+    if (p.protocol === 'file:') return decodeURIComponent(p.pathname.split('/').pop() ?? '')
+    return p.host
   } catch {
     return u
   }
@@ -46,10 +49,12 @@ function Picker() {
     title: snap.state.apps[p.target.kind === 'app' ? p.target.appId : '']?.name ?? p.title,
     subtitle: p.target.kind === 'app' ? spaceOf(snap.state, p.target.appId) : undefined,
   }))
+  // A local HTML file can only go to another browser.
+  const file = url.startsWith('file:')
   const places: Place[] = [
-    ...apps,
-    { key: 'new', group: 'orbit', title: 'アプリとして追加', subtitle: 'Orbit', target: { kind: 'newApp' } },
-    ...browsers.map((b) => ({ key: `b:${b.id}`, group: 'browser' as const, title: b.name, target: { kind: 'browser' as const, id: b.id } })),
+    ...(file ? [] : apps),
+    ...(file ? [] : [{ key: 'new', group: 'orbit' as const, title: 'アプリとして追加', subtitle: 'Orbit', target: { kind: 'newApp' as const } }]),
+    ...browsers.filter((b) => !(file && b.id === 'default')).map((b) => ({ key: `b:${b.id}`, group: 'browser' as const, title: b.name, target: { kind: 'browser' as const, id: b.id } })),
   ]
   const go = (p: Place | undefined) => p && orbit().send({ type: 'pickLink', url, target: p.target })
   // Columns in the grid as laid out now, so ↑↓ move a row and ←→ one tile.
