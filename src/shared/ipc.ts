@@ -4,6 +4,8 @@ import type { BrowserTarget, OpenTarget, OverlayMode, RuntimeState, Settings, St
 export type Command =
   | { type: 'selectView'; viewId: string }
   | { type: 'selectSpace'; spaceId: string }
+  /** Take an app back to its registered URL and show it (its favicon in the sidebar). */
+  | { type: 'goHome'; appId: string }
   | { type: 'shiftSpace'; delta: 1 | -1 }
   | { type: 'closeTab'; tabId: string }
   | { type: 'back' }
@@ -19,6 +21,8 @@ export type Command =
   | { type: 'move'; list: 'favorites' | 'pinned' | 'tabs'; id: string; index: number }
   | { type: 'setFavorite'; appId: string; favorite: boolean }
   | { type: 'pick'; suggestion: Suggestion }
+  /** Run an action picked in the command bar (see shared/actions.ts). */
+  | { type: 'runAction'; id: string }
   | { type: 'navigate'; url: string }
   | { type: 'settings'; patch: Partial<Settings> }
   /** Open the system emoji picker (macOS Character Viewer) for the focused field. */

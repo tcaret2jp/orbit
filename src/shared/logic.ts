@@ -1,6 +1,7 @@
 // Small pure helpers used by the main process: links, unread counts and the command bar.
 import type { HistoryEntry, State, Suggestion, ViewInfo } from './types'
 import { activeSpace, appIdOfView, internalPage, viewsInSpace } from './model'
+import { actionsFor } from './actions'
 
 /** Where a typed phrase can be searched. `{q}` is replaced by the encoded phrase. */
 export const SEARCH_ENGINES: { id: string; name: string; url: string }[] = [
@@ -90,6 +91,11 @@ export function suggest(
     }
   }
   if (q) {
+    // The app and space actions, by their name or a keyword; only once something is typed.
+    for (const a of actionsFor(state, currentViewId)) {
+      const r = score(a.keywords, q)
+      if (r > 0) out.push({ s: { kind: 'action', target: a.id, title: a.title, subtitle: '操作', glyph: a.glyph }, rank: 28 + r })
+    }
     const appId = currentViewId ? appIdOfView(state, currentViewId) : undefined
     const seen = new Set<string>()
     for (const h of history) {
@@ -121,6 +127,28 @@ export function suggest(
   ]
 }
 
+/** A URL as people type it: no scheme, no www., no trailing slash. */
+function bareUrl(url: string): string {
+  return url.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '').replace(/^www\./i, '').replace(/\/$/, '')
+}
+
+/**
+ * Inline completion for the command bar, like Arc: the rest of what the first suggestion would fill in.
+ * Returns the whole completed text (starting with exactly what was typed), or undefined when there is none.
+ */
+export function completionFor(query: string, first: Suggestion | undefined): string | undefined {
+  if (!query || !first || /\s$/.test(query)) return undefined
+  const candidates: string[] = []
+  if (first.kind === 'app' || first.kind === 'tab') candidates.push(first.subtitle, first.title)
+  else if (first.kind === 'history') candidates.push(hostOf(first.target), bareUrl(first.target))
+  // Actions are not completed: their titles are not what finds them.
+  const q = query.toLowerCase()
+  for (const c of candidates) {
+    if (c && c.length > query.length && c.toLowerCase().startsWith(q)) return query + c.slice(query.length)
+  }
+  return undefined
+}
+
 export function looksLikeUrl(text: string): boolean {
   if (/\s/.test(text)) return false
   return /^[a-z][a-z0-9+.-]*:\/\//i.test(text) || /^[^/]+\.[a-z]{2,}(\/.*)?$/i.test(text) || /^localhost(:\d+)?/.test(text)
@@ -146,8 +174,44 @@ export function shouldGoHome(homeUrl: string, currentUrl: string | undefined): b
   }
 }
 
+/**
+ * Whether an app has wandered off its home: `landing` is where its registered URL ended up after redirects
+ * (Gmail's / becomes /mail/u/0/#inbox), so a redirect alone never counts as leaving.
+ */
+export function isAwayFromHome(landing: string | undefined, current: string | undefined): boolean {
+  if (!landing || !current) return false
+  const tidy = (u: string) => u.replace(/\/+(?=$|[?#])/, '')
+  return tidy(landing) !== tidy(current)
+}
+
 /** Pull an extension id out of a Chrome Web Store URL, or accept a bare id. */
 export function extensionIdFrom(input: string): string | undefined {
   const m = input.trim().match(/(?:^|\/)([a-p]{32})(?:[/?#]|$)/)
   return m?.[1]
+}
+
+/** A two-finger swipe across the sidebar, followed from wheel events (momentum included). */
+export interface Swipe {
+  /** Sideways distance so far in this gesture. */
+  x: number
+  /** Time of the last sideways event. */
+  t: number
+  /** The gesture already changed space: the rest of it (its momentum too) is ignored. */
+  done: boolean
+}
+
+export const SWIPE_DISTANCE = 120
+/** A pause this long ends a gesture; momentum keeps sending events, so it stays one gesture. */
+export const SWIPE_IDLE_MS = 250
+
+export const newSwipe = (): Swipe => ({ x: 0, t: 0, done: false })
+
+/** One sideways wheel event: at most one space change per gesture, in the direction it first went past the threshold. */
+export function swipeStep(s: Swipe, deltaX: number, now: number): { swipe: Swipe; shift?: 1 | -1 } {
+  const fresh = now - s.t > SWIPE_IDLE_MS
+  const cur: Swipe = fresh ? { x: 0, t: now, done: false } : { ...s, t: now }
+  if (cur.done) return { swipe: cur }
+  cur.x += deltaX
+  if (Math.abs(cur.x) > SWIPE_DISTANCE) return { swipe: { ...cur, done: true }, shift: cur.x > 0 ? 1 : -1 }
+  return { swipe: cur }
 }

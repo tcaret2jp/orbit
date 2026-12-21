@@ -76,6 +76,8 @@ export interface ViewInfo {
   canGoForward: boolean
   loading: boolean
   unread: number
+  /** An app that has left the page its registered URL opens (shown as "/ name"; its favicon takes it back). */
+  away?: boolean
 }
 
 export interface RuntimeState {
@@ -165,14 +167,16 @@ export interface HistoryEntry {
 }
 
 export interface Suggestion {
-  kind: 'app' | 'tab' | 'history' | 'url' | 'search'
-  /** View id for app or tab, url for history, url and search. */
+  kind: 'app' | 'tab' | 'history' | 'url' | 'search' | 'action'
+  /** View id for app or tab, url for history, url and search, the action's id for an action. */
   target: string
   title: string
   subtitle: string
   favicon?: string
   /** For history: the app whose login to use. */
   appId?: string
+  /** For an action: the emoji shown in place of a favicon. */
+  glyph?: string
 }
 
 /** Somewhere a link can open outside Orbit: another browser, in one of its profiles. */

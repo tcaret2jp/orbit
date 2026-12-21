@@ -6,7 +6,8 @@ import { execFile } from 'node:child_process'
 import { CH, type Command, type InitPayload } from '../shared/ipc'
 import type { Device, OpenTarget, OverlayMode, Rect, RuntimeState, State, ViewInfo } from '../shared/types'
 import * as M from '../shared/model'
-import { decideOpen, shouldGoHome, suggest, unreadFromTitle } from '../shared/logic'
+import { commandFor } from '../shared/actions'
+import { decideOpen, isAwayFromHome, shouldGoHome, suggest, unreadFromTitle } from '../shared/logic'
 import { HistoryFile, StateFile } from './files'
 import { grantedFor, preparePartition, revokeFor } from './permissions'
 import { noteLaunch } from './launchlog'
@@ -83,6 +84,10 @@ export class Orbit {
   readonly history = new HistoryFile()
   private readonly views = new Map<string, WebContentsView>()
   private readonly info = new Map<string, ViewInfo>()
+  /** Where each app's registered URL landed after redirects, and the apps on their way there. */
+  private readonly homeLanding = new Map<string, string>()
+  /** Value: you clicked or typed in the page since it started, so where it ends is your doing, not its home. */
+  private readonly homeLoading = new Map<string, boolean>()
   /** Notifications that arrived while a view was not being looked at. */
   private readonly notified = new Map<string, number>()
   private overlayView: WebContentsView
@@ -431,8 +436,20 @@ export class Orbit {
     if (!appId) return undefined
     const url = this.state.apps[viewId]?.url ?? this.state.tabs[viewId]?.url
     const view = this.createPageView(viewId, appId)
+    if (this.state.apps[viewId]) this.homeLoading.set(viewId, false)
     if (url) void view.webContents.loadURL(url)
     return view
+  }
+
+  /** Load an app's registered URL again; where it lands becomes its home. */
+  private loadHome(appId: string): void {
+    const app = this.state.apps[appId]
+    if (!app) return
+    // A view made just now is already loading its registered URL.
+    if (!this.views.has(appId)) return void this.ensureView(appId)
+    const view = this.views.get(appId)!
+    this.homeLoading.set(appId, false)
+    void view.webContents.loadURL(app.url)
   }
 
   /** Make a page view. `webContents` is passed when a page opened it (window.open), so the opener link is kept. */
@@ -746,9 +763,10 @@ export class Orbit {
     const wc = view.webContents
     const update = (patch: Partial<ViewInfo>) => {
       const prev = this.info.get(viewId) ?? { url: '', title: '', canGoBack: false, canGoForward: false, loading: false, unread: 0 }
+      const next = { ...prev, ...patch }
       this.info.set(viewId, {
-        ...prev,
-        ...patch,
+        ...next,
+        away: !!this.state.apps[viewId] && isAwayFromHome(this.homeLanding.get(viewId), next.url),
         canGoBack: wc.navigationHistory.canGoBack(),
         canGoForward: wc.navigationHistory.canGoForward(),
       })
@@ -769,8 +787,17 @@ export class Orbit {
       if (input.type === 'keyDown' && !input.meta && !input.control && (input.key.length === 1 || input.key === 'Backspace' || input.key === 'Delete' || input.key === 'Enter')) this.typed.add(viewId)
     })
     wc.on('did-navigate-in-page', (_e, _url, isMainFrame) => isMainFrame && navigated())
+    wc.on('input-event', (_e, input) => {
+      if (this.homeLoading.has(viewId) && (input.type === 'mouseDown' || input.type === 'keyDown')) this.homeLoading.set(viewId, true)
+    })
     wc.on('did-start-loading', () => update({ loading: true }))
-    wc.on('did-stop-loading', () => update({ loading: false }))
+    wc.on('did-stop-loading', () => {
+      // The registered URL has finished loading (redirects and all): that is the app's home now.
+      const touched = this.homeLoading.get(viewId)
+      if (touched === false) this.homeLanding.set(viewId, wc.getURL())
+      this.homeLoading.delete(viewId)
+      update({ loading: false })
+    })
     wc.on('page-title-updated', (_e, title) => {
       update({ title, unread: unreadFromTitle(title) })
       this.history.setTitle(appId, wc.getURL(), title)
@@ -819,6 +846,8 @@ export class Orbit {
       if (this.disposed || this.views.get(viewId) !== view) return
       this.views.delete(viewId)
       this.info.delete(viewId)
+      this.homeLanding.delete(viewId)
+      this.homeLoading.delete(viewId)
       this.notified.delete(viewId)
       if (this.state.tabs[viewId]) this.setState(M.closeTab(this.state, viewId))
       else this.scheduleRuntime()
@@ -839,6 +868,8 @@ export class Orbit {
     this.win.contentView.removeChildView(view)
     this.views.delete(viewId)
     this.info.delete(viewId)
+    this.homeLanding.delete(viewId)
+    this.homeLoading.delete(viewId)
     this.notified.delete(viewId)
     this.seenAt.delete(viewId)
     this.typed.delete(viewId)
@@ -1170,9 +1201,18 @@ export class Orbit {
         const app = s.apps[cmd.viewId]
         // Clicking the app you are on takes it back home once you have left its site (Arc does this).
         if (current === cmd.viewId && app && shouldGoHome(app.url, this.info.get(cmd.viewId)?.url)) {
-          void this.views.get(cmd.viewId)?.webContents.loadURL(app.url)
+          this.loadHome(cmd.viewId)
         }
         this.setState(M.selectView(s, cmd.viewId))
+        break
+      }
+      case 'goHome': {
+        if (!s.apps[cmd.appId]) break
+        // An app not loaded yet goes to its registered URL just by being shown.
+        const loaded = this.views.has(cmd.appId)
+        if (this.home) this.goToView(cmd.appId)
+        else this.setState(M.selectView(s, cmd.appId))
+        if (loaded) this.loadHome(cmd.appId)
         break
       }
       case 'selectSpace':
@@ -1266,7 +1306,7 @@ export class Orbit {
         const before = s.apps[cmd.appId]
         this.closeOverlay()
         this.setState(M.updateApp(s, cmd.appId, { name: cmd.name, url: cmd.url }))
-        if (before && before.url !== this.state.apps[cmd.appId]?.url) void this.views.get(cmd.appId)?.webContents.loadURL(this.state.apps[cmd.appId].url)
+        if (before && before.url !== this.state.apps[cmd.appId]?.url && this.views.has(cmd.appId)) this.loadHome(cmd.appId)
         break
       }
       case 'addSpace':
@@ -1288,6 +1328,12 @@ export class Orbit {
         this.closeOverlay()
         if (p.kind === 'app' || p.kind === 'tab') this.goToView(p.target)
         else this.navigate(p.target)
+        break
+      }
+      case 'runAction': {
+        const next = commandFor(s, cmd.id, this.activeViewId())
+        this.closeOverlay()
+        if (next) this.run(next)
         break
       }
       case 'navigate':
@@ -1429,7 +1475,7 @@ export class Orbit {
       const app = s.apps[id]
       const fav = s.favoriteIds.includes(id)
       items.push(
-        { label: 'ホームに戻る', click: () => void this.ensureView(id)?.webContents.loadURL(app.url) },
+        { label: 'ホームに戻る', click: () => this.loadHome(id) },
         { label: 'アプリを編集…', click: () => this.openOverlay({ kind: 'editApp', appId: id }) },
         { label: fav ? 'お気に入りから外す' : 'お気に入りにする', click: () => this.run({ type: 'setFavorite', appId: id, favorite: !fav }) },
         { label: '通知をミュート', type: 'checkbox', checked: !!app.muted, click: () => this.setState(M.updateApp(this.state, id, { muted: !app.muted })) },

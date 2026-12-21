@@ -6,6 +6,7 @@ import type { Command } from '../../shared/ipc'
 import type { AppDef, Settings, State, ViewInfo } from '../../shared/types'
 import { activeSpace, byUse, currentView, internalPage, isLightColor, SIDEBAR_MAX, SIDEBAR_MIN, sidebarWidthFor, STAGE_BG } from '../../shared/model'
 import { recommendationsFor, siteOf } from '../../shared/recommend'
+import { newSwipe, swipeStep, type Swipe } from '../../shared/logic'
 import { Flyer, Stage, type Launch, type Satellite } from './Stage'
 import { Favicon, Icon } from './Icon'
 import { hostOf, orbit, useOrbit, type Snapshot } from './store'
@@ -193,10 +194,26 @@ function TopBar({ snap }: { snap: Snapshot }) {
   )
 }
 
+/** An app's favicon in the sidebar: clicking it takes the app back to its registered URL (Arc's pinned tabs do this). */
+function HomeFavicon({ id, src, label, away, size }: { id: string; src?: string; label: string; away: boolean; size?: number }) {
+  return (
+    <span
+      class={`home-hit ${away ? 'away' : ''}`}
+      title={away ? `${label} のトップに戻る` : undefined}
+      onClick={(e) => {
+        e.stopPropagation()
+        send({ type: 'goHome', appId: id })
+      }}
+    >
+      <Favicon src={src} label={label} size={size} />
+    </span>
+  )
+}
+
 /** The sidebar. `floating`: slid in over the page while hidden, without the URL (it stays in the top bar). */
 function Sidebar({ snap, floating = false }: { snap: Snapshot; floating?: boolean }) {
   const drag = useDrag()
-  const wheel = useRef({ x: 0, t: 0 })
+  const wheel = useRef<Swipe>(newSwipe())
   const { state, runtime } = snap
   const space = activeSpace(state)
   const current = currentView(state)
@@ -213,17 +230,11 @@ function Sidebar({ snap, floating = false }: { snap: Snapshot; floating?: boolea
 
   // Two-finger swipe across the sidebar changes space, like Arc.
   const onWheel = (e: WheelEvent) => {
+    // One swipe changes one space: the trackpad's momentum afterwards does not spin on through more.
     if (Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return
-    const w = wheel.current
-    const now = Date.now()
-    if (now - w.t > 400) w.x = 0
-    w.t = now
-    w.x += e.deltaX
-    if (Math.abs(w.x) > 120) {
-      send({ type: 'shiftSpace', delta: w.x > 0 ? 1 : -1 })
-      w.x = 0
-      w.t = now + 600
-    }
+    const { swipe, shift } = swipeStep(wheel.current, e.deltaX, e.timeStamp)
+    wheel.current = swipe
+    if (shift) send({ type: 'shiftSpace', delta: shift })
   }
 
   const appRow = (app: AppDef, index: number) => (
@@ -240,8 +251,11 @@ function Sidebar({ snap, floating = false }: { snap: Snapshot; floating?: boolea
       }}
       {...drag('pinned', app.id, index)}
     >
-      <Favicon src={info(app.id)?.favicon ?? app.favicon} label={app.name} />
-      <span class="label">{app.name}</span>
+      <HomeFavicon id={app.id} src={info(app.id)?.favicon ?? app.favicon} label={app.name} away={!!info(app.id)?.away} />
+      <span class="label">
+        {info(app.id)?.away && <span class="away-slash">/ </span>}
+        {app.name}
+      </span>
       <Unread n={info(app.id)?.unread ?? 0} settings={state.settings} />
     </div>
   )
@@ -267,7 +281,17 @@ function Sidebar({ snap, floating = false }: { snap: Snapshot; floating?: boolea
         </>
       )}
 
-      {state.favoriteIds.length > 0 && (
+      {/* Favorites are one pool shared by every space, so the shelf stays even when empty: it says so and takes a drop. */}
+      {state.favoriteIds.length === 0 ? (
+        <div class="favorites-empty" {...drag('favorites', null, 0)} title="お気に入りはすべてのスペースで共通です">
+          <div class="favorites empty">
+            <span class="slot" />
+            <span class="slot" />
+            <span class="slot" />
+          </div>
+          <p class="favorites-hint">お気に入り：どのスペースでも上に出ます。アプリをここへドラッグ</p>
+        </div>
+      ) : (
         <div class="favorites" {...drag('favorites', null, state.favoriteIds.length)}>
           {state.favoriteIds.map((id, i) => {
             const app = state.apps[id]
@@ -277,7 +301,7 @@ function Sidebar({ snap, floating = false }: { snap: Snapshot; floating?: boolea
                 data-app={id}
                 data-site={siteOf(app.url)}
                 class={`tile ${onClass(id)}`}
-                title={app.name}
+                title={`${app.name}（お気に入り・全スペース共通）`}
                 onClick={() => send({ type: 'selectView', viewId: id })}
                 onContextMenu={(e) => {
                   e.preventDefault()
@@ -285,7 +309,8 @@ function Sidebar({ snap, floating = false }: { snap: Snapshot; floating?: boolea
                 }}
                 {...drag('favorites', id, i)}
               >
-                <Favicon src={info(id)?.favicon ?? app.favicon} label={app.name} size={20} />
+                <HomeFavicon id={id} src={info(id)?.favicon ?? app.favicon} label={app.name} away={!!info(id)?.away} size={20} />
+                {info(id)?.away && <span class="away-dot" />}
                 <Unread n={info(id)?.unread ?? 0} settings={state.settings} />
               </div>
             )
@@ -319,7 +344,7 @@ function Sidebar({ snap, floating = false }: { snap: Snapshot; floating?: boolea
           </button>
         </div>
         {pinned.map((id, i) => appRow(state.apps[id], i))}
-        {pinned.length === 0 && state.favoriteIds.length === 0 && (
+        {pinned.length === 0 && (
           <button class="row hint" onClick={() => send({ type: 'openOverlay', mode: { kind: 'addApp', spaceId: space.id, favorite: false } })}>
             <Icon name="plus" size={14} />
             <span class="label">アプリを追加（⌘N）</span>
@@ -357,7 +382,7 @@ function Sidebar({ snap, floating = false }: { snap: Snapshot; floating?: boolea
                   send({ type: 'closeTab', tabId: id })
                 }}
               >
-                <Icon name="close" size={13} />
+                <Icon name="close" size={15} />
               </button>
             </div>
           )

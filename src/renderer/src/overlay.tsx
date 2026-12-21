@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'preact/hooks'
 import type { Command } from '../../shared/ipc'
 import type { BrowserTarget, OpenTarget, OverlayMode, State, Suggestion } from '../../shared/types'
 import { activeSpace, appIdOfView, currentView, internalPage, isColor, isWebUrl, normalizeUrl, SPACE_COLORS, viewsInSpace } from '../../shared/model'
-import { looksLikeUrl, searchUrl, SEARCH_ENGINES } from '../../shared/logic'
+import { completionFor, looksLikeUrl, searchUrl, SEARCH_ENGINES } from '../../shared/logic'
 import { Favicon, Icon } from './Icon'
 import { devicePlaces, orbitPlaces, type Place } from './places'
 import { orbit, useOrbit, type Snapshot } from './store'
@@ -113,6 +113,16 @@ function WhereStep({ snap, pending, onBack }: { snap: Snapshot; pending: Pending
   )
 }
 
+const KIND_LABEL: Partial<Record<Suggestion['kind'], string>> = { app: 'アプリ', tab: 'タブ', history: '履歴', action: '操作' }
+
+function ResultIcon({ it }: { it: Suggestion }) {
+  if (it.kind === 'history') return <Icon name="history" />
+  if (it.kind === 'url') return <Icon name="arrow" />
+  if (it.kind === 'search') return <Icon name="search" />
+  if (it.kind === 'action') return <span class="action-glyph">{it.glyph}</span>
+  return <Favicon src={it.favicon} label={it.title} />
+}
+
 /**
  * The command bar (⌘T / Control+T): apps, tabs and history, plus a typed URL or phrase to search.
  * URLs and searches go on to a second step that asks where to open them, like Switchbar.
@@ -128,6 +138,10 @@ function CommandBar({ snap, editUrl }: { snap: Snapshot; editUrl: boolean }) {
   const [itemsFor, setItemsFor] = useState<string>()
   const [sel, setSel] = useState(0)
   const [pending, setPending] = useState<Pending>()
+  /** The text the first suggestion would fill in, shown selected after what was typed (Arc's autocomplete). */
+  const [completion, setCompletion] = useState<string>()
+  /** The last edit deleted text: do not complete it back straight away. */
+  const deleting = useRef(false)
   const input = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -150,11 +164,30 @@ function CommandBar({ snap, editUrl }: { snap: Snapshot; editUrl: boolean }) {
         setItems(r)
         setItemsFor(query)
         setSel(0)
+        setCompletion(deleting.current || (editUrl && query === currentUrl) ? undefined : completionFor(query, r[0]))
       })
     return () => {
       alive = false
     }
   }, [query])
+
+  // Show the completion: what was typed, then the rest selected, so typing on replaces it.
+  useEffect(() => {
+    const el = input.current
+    if (!el || !completion || document.activeElement !== el) return
+    el.value = completion
+    el.setSelectionRange(query.length, completion.length)
+  }, [completion])
+
+  /** Take the completion as typed (→, End, Tab). */
+  const accept = () => {
+    if (!completion) return false
+    const el = input.current
+    el?.setSelectionRange(completion.length, completion.length)
+    setQuery(completion)
+    setCompletion(undefined)
+    return true
+  }
 
   /** A URL or a search: Orbit's own pages open straight away, anything else asks where. */
   const toOpen = (url: string, title: string) => {
@@ -163,13 +196,16 @@ function CommandBar({ snap, editUrl }: { snap: Snapshot; editUrl: boolean }) {
   }
 
   const choose = (pick: Suggestion) => {
-    if (editUrl || pick.kind === 'app' || pick.kind === 'tab') send({ type: 'pick', suggestion: pick })
+    if (pick.kind === 'action') send({ type: 'runAction', id: pick.target })
+    else if (editUrl || pick.kind === 'app' || pick.kind === 'tab') send({ type: 'pick', suggestion: pick })
     else toOpen(pick.target, pick.kind === 'url' ? pick.target : pick.title)
   }
 
   const submit = () => {
     const pick = itemsFor === query ? items[sel] : undefined
     const typed = query.trim()
+    // A completion shown on the first row opens that row, as Arc does.
+    if (completion && sel === 0 && pick) return choose(pick)
     // In the URL field, Enter on the first row opens what was typed, in this tab.
     if (editUrl && typed && typed !== currentUrl && sel === 0 && looksLikeUrl(typed)) {
       send({ type: 'navigate', url: typed })
@@ -196,39 +232,50 @@ function CommandBar({ snap, editUrl }: { snap: Snapshot; editUrl: boolean }) {
           <WhereStep snap={snap} pending={pending} onBack={() => setPending(undefined)} />
         ) : (
           <div class="panel command">
-            <input
-              ref={input}
-              value={query}
-              placeholder={editUrl ? 'URL を入力（このタブで開きます）' : 'アプリ・タブ・履歴を探す、URL や検索語を入力'}
-              onInput={(e) => setQuery((e.target as HTMLInputElement).value)}
-              onKeyDown={(e) => {
-                if (e.key === 'ArrowDown') {
-                  e.preventDefault()
-                  setSel((s) => Math.min(s + 1, items.length - 1))
-                } else if (e.key === 'ArrowUp') {
-                  e.preventDefault()
-                  setSel((s) => Math.max(s - 1, 0))
-                } else if (e.key === 'Enter' && !e.isComposing) {
-                  e.preventDefault()
-                  submit()
-                }
-              }}
-            />
+            <div class="command-input">
+              <span class="command-lead">{items[sel] && itemsFor === query ? <ResultIcon it={items[sel]} /> : <Icon name="search" />}</span>
+              <input
+                ref={input}
+                value={completion ?? query}
+                placeholder={editUrl ? 'URL を入力（このタブで開きます）' : 'アプリ・タブ・履歴・操作を探す、URL や検索語を入力'}
+                spellcheck={false}
+                onInput={(e) => {
+                  const t = (e as InputEvent).inputType ?? ''
+                  deleting.current = t.startsWith('delete')
+                  setCompletion(undefined)
+                  setQuery((e.target as HTMLInputElement).value)
+                }}
+                onKeyDown={(e) => {
+                  if (e.isComposing) return
+                  if (e.key === 'ArrowDown') {
+                    e.preventDefault()
+                    setSel((s) => Math.min(s + 1, items.length - 1))
+                  } else if (e.key === 'ArrowUp') {
+                    e.preventDefault()
+                    setSel((s) => Math.max(s - 1, 0))
+                  } else if (e.key === 'Tab') {
+                    e.preventDefault()
+                    accept()
+                  } else if ((e.key === 'ArrowRight' || e.key === 'End') && !e.shiftKey) {
+                    // The caret moves to the end on its own; the completion becomes what was typed.
+                    accept()
+                  } else if (e.key === 'Enter') {
+                    e.preventDefault()
+                    submit()
+                  }
+                }}
+              />
+            </div>
             {items.length > 0 && (
               <div class="results" ref={list}>
                 {items.map((it, i) => (
                   <div key={it.kind + it.target} class={`result ${i === sel ? 'on' : ''}`} onMouseEnter={() => setSel(i)} onClick={() => choose(it)}>
-                    {it.kind === 'history' ? (
-                      <Icon name="history" />
-                    ) : it.kind === 'url' ? (
-                      <Icon name="arrow" />
-                    ) : it.kind === 'search' ? (
-                      <Icon name="search" />
-                    ) : (
-                      <Favicon src={it.favicon} label={it.title} />
-                    )}
-                    <span class="label">{it.title}</span>
-                    <small>{it.kind === 'app' ? 'アプリ' : it.kind === 'tab' ? 'タブ' : it.kind === 'history' ? '履歴' : it.subtitle}</small>
+                    <ResultIcon it={it} />
+                    <span class="label">
+                      {it.title}
+                      {it.subtitle && it.subtitle !== it.title && it.kind !== 'action' && <span class="result-sub"> — {it.subtitle}</span>}
+                    </span>
+                    {KIND_LABEL[it.kind] && <small class="kind">{KIND_LABEL[it.kind]}</small>}
                   </div>
                 ))}
               </div>
