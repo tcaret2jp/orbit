@@ -114,8 +114,41 @@ export class HistoryFile {
   }
 
   removeApp(appId: string): void {
+    const had = !!this.data[appId]
     delete this.data[appId]
     this.saver.run()
+    if (had) for (const hook of this.removeHooks) hook(appId)
+  }
+
+  /** Called when an app's history is forgotten (the sync feature forgets it in your account too). */
+  readonly removeHooks: ((appId: string) => void)[] = []
+
+  /** Entries visited after `at`, for every app (to send to your account). */
+  since(at: number): { appId: string; url: string; title: string; at: number }[] {
+    const out: { appId: string; url: string; title: string; at: number }[] = []
+    for (const [appId, list] of Object.entries(this.data)) for (const h of list) if (h.at > at) out.push({ appId, ...h })
+    return out
+  }
+
+  /** Take in history from your other computers: the later visit of a page wins. */
+  merge(rows: { appId: string; url: string; title: string; at: number }[]): void {
+    if (!rows.length) return
+    const touched = new Set<string>()
+    for (const r of rows) {
+      if (!/^https?:/.test(r.url)) continue
+      const list = this.data[r.appId] ?? (this.data[r.appId] = [])
+      const old = list.find((h) => h.url === r.url)
+      if (old && old.at >= r.at) continue
+      if (old) {
+        old.at = r.at
+        old.title = r.title
+      } else {
+        list.push({ url: r.url, title: r.title, at: r.at })
+      }
+      touched.add(r.appId)
+    }
+    for (const appId of touched) this.data[appId] = this.data[appId].sort((a, b) => b.at - a.at).slice(0, HISTORY_PER_APP)
+    if (touched.size) this.saver.run()
   }
 
   flush(): void {

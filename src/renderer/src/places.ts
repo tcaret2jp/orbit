@@ -6,7 +6,7 @@ import type { Snapshot } from './store'
 /** One place the "where to open" step offers. */
 export interface Place {
   key: string
-  group: 'orbit' | 'browser'
+  group: 'orbit' | 'browser' | 'device'
   title: string
   subtitle?: string
   favicon?: string
@@ -32,3 +32,10 @@ export function orbitPlaces(snap: Snapshot): Place[] {
   }))
 }
 
+
+/** Your other computers (while logged in): the page is sent there and opens as a tab. */
+export function devicePlaces(snap: Snapshot): Place[] {
+  return (snap.runtime.account?.devices ?? [])
+    .filter((d) => !d.self)
+    .map((d) => ({ key: `dev:${d.id}`, group: 'device' as const, title: `${d.name} に送る`, subtitle: 'ほかのデバイス', target: { kind: 'device' as const, id: d.id } }))
+}

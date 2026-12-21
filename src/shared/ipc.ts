@@ -48,6 +48,14 @@ export type Command =
   | { type: 'checkUpdate' }
   | { type: 'restartToUpdate' }
   | { type: 'openReleases' }
+  /** Your account: log in with Google (in a browser), log out, and what is kept there. */
+  | { type: 'signIn' }
+  | { type: 'cancelSignIn' }
+  | { type: 'signOut' }
+  | { type: 'syncNow' }
+  | { type: 'deleteCloudData' }
+  | { type: 'renameDevice'; id: string; name: string }
+  | { type: 'removeDevice'; id: string }
 
 export interface InitPayload {
   state: State

@@ -1,4 +1,4 @@
-import { BrowserWindow, WebContentsView, app, session } from 'electron'
+import { BrowserWindow, WebContentsView, app, dialog, session } from 'electron'
 import { pathToFileURL } from 'node:url'
 import { writeFileSync } from 'node:fs'
 import { isHtmlFile } from './browsers'
@@ -8,6 +8,8 @@ import { buildMenu } from './menu'
 import { setupNotifications } from './notifications'
 import { setupExtensions } from './extensions'
 import { checkInstall } from './install'
+import { cancelSignIn, onAccountChange, accountInfo, setupAccount, signIn, signOut } from './account'
+import { connectSync, deleteCloudData, removeDevice, renameDevice, syncNow } from './sync'
 import { checkForUpdate, onUpdateChange, openReleasesPage, restartToUpdate, setupUpdater, updateInfo } from './updater'
 
 let orbit: Orbit | undefined
@@ -69,6 +71,7 @@ function start(): void {
   setupNotifications(orbit)
   setupExtensions(orbit)
   connectUpdater(orbit)
+  connectAccount(orbit)
   orbit.start()
   for (const url of early.splice(0)) orbit.askWhere(url)
   selfTest(orbit)
@@ -88,6 +91,37 @@ function connectUpdater(o: Orbit): void {
   }
   // The setting is read from the saved state, which stays after the window is closed (macOS).
   setupUpdater(() => orbit?.state.settings.autoUpdate ?? true)
+}
+
+/** Your account and sync in this window: its state in the UI, its commands, and syncing this window's Orbit. */
+function connectAccount(o: Orbit): void {
+  if (!accountInfo().configured) return
+  o.runtimeExtras.push(() => ({ account: accountInfo() }))
+  o.disposeHooks.push(onAccountChange(() => o.refreshRuntime()))
+  const previous = o.extraCommands
+  o.extraCommands = (cmd) => {
+    if (cmd.type === 'signIn') void signIn()
+    else if (cmd.type === 'cancelSignIn') cancelSignIn()
+    else if (cmd.type === 'signOut') void signOut()
+    else if (cmd.type === 'syncNow') void syncNow()
+    else if (cmd.type === 'renameDevice') void renameDevice(cmd.id, cmd.name)
+    else if (cmd.type === 'removeDevice') void removeDevice(cmd.id)
+    else if (cmd.type === 'deleteCloudData') {
+      void dialog
+        .showMessageBox(o.win, {
+          type: 'warning',
+          message: 'アカウントに保存した Orbit のデータを消しますか？',
+          detail: 'スペース・アプリ・お気に入り・設定・閲覧履歴・デバイスの一覧が、アカウントから消えます。このコンピュータにあるものは残ります。ほかのコンピュータでログインしたままだと、そこからまた保存されます。',
+          buttons: ['消す', 'キャンセル'],
+          defaultId: 1,
+          cancelId: 1,
+        })
+        .then(({ response }) => {
+          if (response === 0) void deleteCloudData()
+        })
+    } else previous(cmd)
+  }
+  connectSync(o)
 }
 
 if (!app.requestSingleInstanceLock()) {
@@ -110,6 +144,7 @@ if (!app.requestSingleInstanceLock()) {
     noteLaunch('ready')
     session.defaultSession.setPermissionRequestHandler((_wc, _p, cb) => cb(false))
     start()
+    void setupAccount().catch((e) => console.error('Orbit: could not set up the account', e))
     // ⌘Tab back to Orbit while its window waits hidden (after a link): bring the window, unless it is asking.
     // (A clicked link also brings Orbit to the front, just before the link itself: so wait a moment, and do
     // not bring the window if a link came meanwhile.)

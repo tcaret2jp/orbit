@@ -6,7 +6,7 @@ import type { BrowserTarget, OpenTarget, OverlayMode, State, Suggestion } from '
 import { activeSpace, appIdOfView, currentView, internalPage, isColor, isWebUrl, normalizeUrl, SPACE_COLORS, viewsInSpace } from '../../shared/model'
 import { looksLikeUrl, searchUrl, SEARCH_ENGINES } from '../../shared/logic'
 import { Favicon, Icon } from './Icon'
-import { orbitPlaces, type Place } from './places'
+import { devicePlaces, orbitPlaces, type Place } from './places'
 import { orbit, useOrbit, type Snapshot } from './store'
 import './styles.css'
 
@@ -59,6 +59,7 @@ function WhereStep({ snap, pending, onBack }: { snap: Snapshot; pending: Pending
       : [{ key: 'new', group: 'orbit' as const, title: 'Orbit にアプリとして追加して開く', target: { kind: 'newApp' as const } }]),
     // Other browsers only take web pages.
     ...(web ? browsers.map((b) => ({ key: `b:${b.id}`, group: 'browser' as const, title: b.name, target: { kind: 'browser' as const, id: b.id } })) : []),
+    ...(web ? devicePlaces(snap) : []),
   ]
   const go = (p: Place | undefined) => p && send({ type: 'openIn', url: pending.url, target: p.target })
   return (
@@ -99,9 +100,9 @@ function WhereStep({ snap, pending, onBack }: { snap: Snapshot; pending: Pending
       <div class="results">
         {places.map((p, i) => (
           <div key={p.key}>
-            {(i === 0 || places[i - 1].group !== p.group) && <div class="group">{p.group === 'orbit' ? 'Orbit（アプリごとのログイン）' : 'ほかのブラウザ'}</div>}
+            {(i === 0 || places[i - 1].group !== p.group) && <div class="group">{p.group === 'orbit' ? 'Orbit（アプリごとのログイン）' : p.group === 'device' ? 'ほかのデバイスに送る' : 'ほかのブラウザ'}</div>}
             <div class={`result ${i === sel ? 'on' : ''}`} onMouseEnter={() => setSel(i)} onClick={() => go(p)}>
-              {p.group === 'orbit' ? <Favicon src={p.favicon} label={p.title} /> : <Icon name="globe" />}
+              {p.group === 'orbit' ? <Favicon src={p.favicon} label={p.title} /> : p.group === 'device' ? <span class="device-glyph">💻</span> : <Icon name="globe" />}
               <span class="label">{p.title}</span>
               <small>{i < 9 ? `${p.subtitle ? `${p.subtitle}　` : ''}${i + 1}` : p.subtitle}</small>
             </div>

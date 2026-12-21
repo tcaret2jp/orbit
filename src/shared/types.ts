@@ -101,6 +101,31 @@ export interface RuntimeState {
   windowWidth: number
   /** Orbit's own updates (set by the updater). */
   update?: UpdateInfo
+  /** Your Orbit account and sync (set by the account feature). */
+  account?: AccountInfo
+}
+
+/** Another computer signed in to the same account, where tabs can be sent. */
+export interface Device {
+  id: string
+  name: string
+  platform: string
+  lastSeen: string
+  /** This computer. */
+  self?: boolean
+}
+
+export interface AccountInfo {
+  /** Orbit was built with a Supabase project: logging in is possible. */
+  configured: boolean
+  status: 'signedOut' | 'signingIn' | 'signedIn'
+  email?: string
+  name?: string
+  /** Last time state and history went both ways without an error. */
+  syncedAt?: number
+  syncing?: boolean
+  error?: string
+  devices?: Device[]
 }
 
 export interface UpdateInfo {
@@ -174,3 +199,5 @@ export type OpenTarget =
   | { kind: 'space'; spaceId: string }
   | { kind: 'newApp' }
   | { kind: 'browser'; id: string }
+  /** Another of your computers (signed in to the same account): the tab is sent there. */
+  | { kind: 'device'; id: string }

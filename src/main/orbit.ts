@@ -4,7 +4,7 @@ import type { MenuItemConstructorOptions } from 'electron'
 import { join } from 'node:path'
 import { execFile } from 'node:child_process'
 import { CH, type Command, type InitPayload } from '../shared/ipc'
-import type { OpenTarget, OverlayMode, Rect, RuntimeState, State, ViewInfo } from '../shared/types'
+import type { Device, OpenTarget, OverlayMode, Rect, RuntimeState, State, ViewInfo } from '../shared/types'
 import * as M from '../shared/model'
 import { decideOpen, shouldGoHome, suggest, unreadFromTitle } from '../shared/logic'
 import { HistoryFile, StateFile } from './files'
@@ -77,7 +77,7 @@ function loadPage(wc: WebContents, page: UiPage, opts: { query?: Record<string, 
 export class Orbit {
   readonly win: BrowserWindow
   private readonly store = new StateFile()
-  private readonly history = new HistoryFile()
+  readonly history = new HistoryFile()
   private readonly views = new Map<string, WebContentsView>()
   private readonly info = new Map<string, ViewInfo>()
   /** Notifications that arrived while a view was not being looked at. */
@@ -121,6 +121,19 @@ export class Orbit {
   readonly selectHooks: ((view: WebContentsView | undefined) => void)[] = []
   /** Called when the window goes away, so features can let go of timers and watchers. */
   readonly disposeHooks: (() => void)[] = []
+  /** Called after every state change (the sync feature watches these). */
+  readonly stateHooks: ((s: State) => void)[] = []
+  /** Send a page to another of your computers (set by the sync feature). */
+  sendToDevice: (deviceId: string, url: string, title?: string, appId?: string) => void = () => {}
+  /** Your other computers, while logged in (set by the sync feature). */
+  otherDevices: () => Device[] = () => []
+
+  /** "Send to device ▸" for a page, when there is anywhere to send it. */
+  private sendMenu(url: string | undefined, title: string | undefined, appId?: string): MenuItemConstructorOptions[] {
+    const devices = this.otherDevices()
+    if (!url || !M.isWebUrl(url) || devices.length === 0) return []
+    return [{ label: 'ほかのデバイスに送る', submenu: devices.map((d) => ({ label: d.name, click: () => this.sendToDevice(d.id, url, title, appId) })) }]
+  }
   /** Runtime info added by features (account, updates), merged into what the UI gets. */
   readonly runtimeExtras: (() => Partial<RuntimeState>)[] = []
 
@@ -291,6 +304,7 @@ export class Orbit {
     if (!spaceChanged && before && after && before !== after) this.previousView.set(next.activeSpaceId, before)
     if (after !== before) this.focusedView = after
     this.store.set(next)
+    for (const hook of this.stateHooks) hook(next)
     if (colorChanged) this.win.setBackgroundColor(M.windowColor(next, this.home))
     if (process.platform === 'darwin' && hiddenChanged) {
       this.win.setWindowButtonPosition(trafficLights(next.settings.sidebarHidden))
@@ -310,6 +324,7 @@ export class Orbit {
    */
   private setStateQuietly(next: State): void {
     this.store.set(next)
+    for (const hook of this.stateHooks) hook(next)
     if (this.stateTimer) return
     this.stateTimer = setTimeout(() => {
       this.stateTimer = undefined
@@ -320,6 +335,32 @@ export class Orbit {
   flush(): void {
     this.store.flush()
     this.history.flush()
+  }
+
+  /** Show a state that came from your other computers: pages of apps and tabs it no longer has close. */
+  applySynced(next: State): void {
+    if (this.disposed) return
+    const before = this.state
+    this.setState(next)
+    for (const id of Object.keys(before.apps)) {
+      if (next.apps[id]) continue
+      this.destroyView(id)
+      this.history.removeApp(id)
+    }
+    for (const id of Object.keys(before.tabs)) if (!next.tabs[id]) this.destroyView(id)
+  }
+
+  /**
+   * A page sent from another of your computers: a temp tab in the current space, with the login of the app it
+   * came from if this computer has it, else the login a new tab would use. Not selected: a notification says so.
+   */
+  addSentTab(url: string, appIdHint?: string): string | undefined {
+    if (this.disposed || !M.isWebUrl(url)) return undefined
+    const appId = appIdHint && this.state.apps[appIdHint] ? appIdHint : this.loginForNewTab()
+    if (!appId) return undefined
+    const { state, id } = M.addTab(this.state, { appId, url, select: false })
+    this.setState(state)
+    return id
   }
 
   private disposed = false
@@ -479,6 +520,11 @@ export class Orbit {
     if (target.kind === 'browser') {
       this.closeOverlay()
       openInBrowser(target.id, normal)
+      return
+    }
+    if (target.kind === 'device') {
+      this.closeOverlay()
+      if (M.isWebUrl(normal)) this.sendToDevice(target.id, normal)
       return
     }
     if (target.kind === 'newApp') {
@@ -1161,8 +1207,9 @@ export class Orbit {
         const file = isHtmlFile(url)
         if (file && cmd.target.kind !== 'browser') break
         const more = this.closePicker()
-        if (cmd.target.kind === 'browser') {
-          openInBrowser(cmd.target.id, url, { htmlFile: file })
+        if (cmd.target.kind === 'browser' || cmd.target.kind === 'device') {
+          if (cmd.target.kind === 'browser') openInBrowser(cmd.target.id, url, { htmlFile: file })
+          else this.sendToDevice(cmd.target.id, url)
           // Back to what you were doing: Orbit stays out of the way unless it was in front already.
           if (process.platform === 'darwin' && !this.wasActive && !more) app.hide()
           break
@@ -1376,6 +1423,7 @@ export class Orbit {
         { label: fav ? 'お気に入りから外す' : 'お気に入りにする', click: () => this.run({ type: 'setFavorite', appId: id, favorite: !fav }) },
         { label: '通知をミュート', type: 'checkbox', checked: !!app.muted, click: () => this.setState(M.updateApp(this.state, id, { muted: !app.muted })) },
         { label: 'URL をコピー', click: () => clipboard.writeText(this.info.get(id)?.url ?? app.url) },
+        ...this.sendMenu(this.info.get(id)?.url ?? app.url, this.info.get(id)?.title ?? app.name, id),
         { type: 'separator' },
         {
           label: 'アプリを削除',
@@ -1392,6 +1440,7 @@ export class Orbit {
       items.push(
         { label: M.internalPage(tab.url) ? 'Orbit の設定' : `${s.apps[tab.appId]?.name ?? ''} のログインで開いています`, enabled: false },
         { label: 'URL をコピー', click: () => clipboard.writeText(this.info.get(id)?.url ?? tab.url) },
+        ...this.sendMenu(this.info.get(id)?.url ?? tab.url, this.info.get(id)?.title ?? tab.title, tab.appId || undefined),
         { label: 'Split View で開く', click: () => this.setState({ ...this.state, splitView: { ...this.state.splitView, [this.state.activeSpaceId]: id } }) },
         { type: 'separator' },
         { label: 'タブを閉じる', click: () => this.run({ type: 'closeTab', tabId: id }) },

@@ -81,6 +81,99 @@ function DefaultBrowser() {
   )
 }
 
+/** Log in with Google to sync apps, spaces, favorites, settings and history, and to send tabs between computers. */
+function Account() {
+  const snap = useOrbit()
+  const a = snap?.runtime.account
+  const [editing, setEditing] = useState<string | undefined>()
+  const [name, setName] = useState('')
+  if (!a?.configured) return null
+  if (a.status !== 'signedIn') {
+    return (
+      <section class="settings-section">
+        <h2>アカウントと同期</h2>
+        {a.status === 'signingIn' ? (
+          <>
+            <p class="note">ブラウザで Google にログインしてください。終わると自動でここに戻ります。</p>
+            <button type="button" class="link" onClick={() => send({ type: 'cancelSignIn' })}>
+              やめる
+            </button>
+          </>
+        ) : (
+          <button type="button" onClick={() => send({ type: 'signIn' })}>
+            Google でログイン
+          </button>
+        )}
+        {a.error && <p class="note">{a.error}</p>}
+        <p class="note">
+          ログインすると、スペース・アプリ・お気に入り・設定・閲覧履歴がほかのコンピュータの Orbit と同じになり、タブをほかのコンピュータに送れます。各アプリのログイン（Cookie）は送りません。
+        </p>
+      </section>
+    )
+  }
+  const save = () => {
+    if (editing && name.trim()) send({ type: 'renameDevice', id: editing, name })
+    setEditing(undefined)
+  }
+  return (
+    <section class="settings-section">
+      <h2>アカウントと同期</h2>
+      <p class="note">
+        {a.name ? `${a.name}（${a.email}）` : a.email} でログインしています。
+        {a.syncing ? '同期しています…' : a.syncedAt ? `${new Date(a.syncedAt).toLocaleString('ja-JP')} に同期しました。` : ''}
+      </p>
+      {a.error && <p class="note">{a.error}</p>}
+      <div class="ext-add">
+        <button type="button" onClick={() => send({ type: 'syncNow' })} disabled={a.syncing}>
+          今すぐ同期
+        </button>
+        <button type="button" onClick={() => send({ type: 'signOut' })}>
+          ログアウト
+        </button>
+      </div>
+      <h3>デバイス</h3>
+      <div class="ext-list">
+        {(a.devices ?? []).map((d) =>
+          editing === d.id ? (
+            <div class="ext-row" key={d.id}>
+              <input value={name} onInput={(e) => setName((e.target as HTMLInputElement).value)} onKeyDown={(e) => e.key === 'Enter' && !e.isComposing && save()} />
+              <button type="button" onClick={save}>
+                保存
+              </button>
+            </div>
+          ) : (
+            <div class="ext-row" key={d.id}>
+              <span>
+                💻 {d.name}
+                {d.self ? '（このコンピュータ）' : ''}
+              </span>
+              <small>{new Date(d.lastSeen).toLocaleDateString('ja-JP')}</small>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditing(d.id)
+                  setName(d.name)
+                }}
+              >
+                名前を変える
+              </button>
+              {!d.self && (
+                <button type="button" onClick={() => send({ type: 'removeDevice', id: d.id })}>
+                  外す
+                </button>
+              )}
+            </div>
+          ),
+        )}
+      </div>
+      <p class="note">タブやアプリを右クリック →「ほかのデバイスに送る」か、⌘T の「どこで開く？」で送れます。届いた側では一時タブになり、通知が出ます。</p>
+      <button type="button" class="link" onClick={() => send({ type: 'deleteCloudData' })}>
+        アカウントに保存したデータを消す
+      </button>
+    </section>
+  )
+}
+
 /** Orbit's own updates, from the public releases repository. */
 function Updates({ state }: { state: State }) {
   const snap = useOrbit()
@@ -132,6 +225,7 @@ export function SettingsPanel({ state }: { state: State }) {
   return (
     <div class="settings-page">
       <h1>設定</h1>
+      <Account />
       <section class="settings-section">
         <h2>通知</h2>
         <label class="check">

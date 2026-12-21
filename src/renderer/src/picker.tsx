@@ -23,7 +23,7 @@ function what(u: string): string {
 /** One column: a space (opens in a new tab there) or a browser profile. */
 interface Choice {
   key: string
-  kind: 'space' | 'browser'
+  kind: 'space' | 'browser' | 'device'
   target: OpenTarget
   name: string
   sub?: string
@@ -83,7 +83,13 @@ function Picker() {
   if (!snap) return null
 
   const spaces = file ? [] : spaceChoices(snap)
-  const choices = [...spaces, ...browserChoices(browsers)]
+  // Your other computers (while logged in): the link is sent there.
+  const devices: Choice[] = file
+    ? []
+    : (snap.runtime.account?.devices ?? [])
+        .filter((d) => !d.self)
+        .map((d) => ({ key: `dev:${d.id}`, kind: 'device', target: { kind: 'device', id: d.id }, name: d.name, sub: 'ほかのデバイス', emoji: '💻' }))
+  const choices = [...spaces, ...browserChoices(browsers), ...devices]
   const go = (c: Choice | undefined) => c && orbit().send({ type: 'pickLink', url, target: c.target })
 
   return (
@@ -120,16 +126,22 @@ function Picker() {
             role="option"
             aria-selected={i === sel}
             key={c.key}
-            class={`pk-tile pk-tile-${c.kind} ${i === sel ? 'on' : ''} ${i > 0 && c.kind === 'browser' && choices[i - 1].kind === 'space' ? 'gap' : ''}`}
-            title={c.kind === 'space' ? `Orbit の「${c.name}」で開く` : `${c.sub ? `${c.sub} の ` : ''}${c.name}${c.account ? `（${c.account}）` : ''} で開く`}
+            class={`pk-tile pk-tile-${c.kind} ${i === sel ? 'on' : ''} ${i > 0 && c.kind !== choices[i - 1].kind ? 'gap' : ''}`}
+            title={
+              c.kind === 'space'
+                ? `Orbit の「${c.name}」で開く`
+                : c.kind === 'device'
+                  ? `${c.name} に送る`
+                  : `${c.sub ? `${c.sub} の ` : ''}${c.name}${c.account ? `（${c.account}）` : ''} で開く`
+            }
             onMouseEnter={() => setSel(i)}
             // Tab moves the choice too, so Enter always opens the one that is lit.
             onFocus={() => setSel(i)}
             onClick={() => go(c)}
           >
             {i < 9 && <kbd>{i + 1}</kbd>}
-            {c.kind === 'space' ? (
-              <span class="pk-emoji" style={{ background: c.color }}>
+            {c.kind !== 'browser' ? (
+              <span class="pk-emoji" style={{ background: c.color ?? 'rgba(127,127,127,.18)' }}>
                 {c.emoji}
               </span>
             ) : (
