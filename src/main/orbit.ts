@@ -1,5 +1,5 @@
 // The main window: the sidebar UI, one WebContentsView per app or tab, and an overlay for dialogs.
-import { BrowserWindow, Menu, WebContents, WebContentsView, app, clipboard, ipcMain, screen, shell } from 'electron'
+import { BrowserWindow, Menu, WebContents, WebContentsView, app, clipboard, dialog, ipcMain, screen, session, shell } from 'electron'
 import type { MenuItemConstructorOptions } from 'electron'
 import { join } from 'node:path'
 import { execFile } from 'node:child_process'
@@ -8,7 +8,7 @@ import type { Device, OpenTarget, OverlayMode, Rect, RuntimeState, State, ViewIn
 import * as M from '../shared/model'
 import { decideOpen, shouldGoHome, suggest, unreadFromTitle } from '../shared/logic'
 import { HistoryFile, StateFile } from './files'
-import { preparePartition } from './permissions'
+import { grantedFor, preparePartition, revokeFor } from './permissions'
 import { noteLaunch } from './launchlog'
 import { browserTargets, isDefaultBrowser, isHtmlFile, makeDefaultBrowser, openBrowserSettings, openInBrowser } from './browsers'
 
@@ -1305,6 +1305,9 @@ export class Orbit {
         if (url) clipboard.writeText(url)
         break
       }
+      case 'siteMenu':
+        this.siteMenu(cmd.x, cmd.y)
+        break
       case 'emojiPanel':
         if (app.isEmojiPanelSupported()) app.showEmojiPanel()
         break
@@ -1467,6 +1470,70 @@ export class Orbit {
       )
     }
     if (items.length) Menu.buildFromTemplate(items).popup({ window: this.win })
+  }
+
+  /** Arc's site controls (the button next to 🔗): zoom, camera and microphone, the site's data. */
+  private siteMenu(x: number, y: number): void {
+    const id = this.activeViewId()
+    const wc = id ? this.views.get(id)?.webContents : undefined
+    const appId = id ? M.appIdOfView(this.state, id) : undefined
+    const url = wc?.getURL() ?? ''
+    let origin = ''
+    try {
+      origin = /^https?:$/.test(new URL(url).protocol) ? new URL(url).origin : ''
+    } catch {}
+    if (!wc || !appId || !origin) return
+    const host = new URL(origin).host
+    const zoom = Math.round(wc.getZoomFactor() * 100)
+    const setZoom = (f: number) => wc.setZoomFactor(Math.min(3, Math.max(0.3, Math.round(f * 10) / 10)))
+    const partition = M.partitionOf(appId)
+    const media = grantedFor(partition, url)
+    const mediaLabel = media.length === 2 ? 'カメラとマイク' : media[0] === 'camera' ? 'カメラ' : 'マイク'
+    const items: MenuItemConstructorOptions[] = [
+      { label: host, enabled: false },
+      { type: 'separator' },
+      { label: `表示の大きさ：${zoom}%`, enabled: false },
+      { label: '拡大', click: () => setZoom(wc.getZoomFactor() + 0.1) },
+      { label: '縮小', click: () => setZoom(wc.getZoomFactor() - 0.1) },
+      { label: '実際のサイズ', enabled: zoom !== 100, click: () => wc.setZoomFactor(1) },
+      { type: 'separator' },
+      media.length
+        ? { label: `${mediaLabel}の許可を取り消す`, click: () => revokeFor(partition, url) }
+        : { label: 'カメラ・マイク：使うときに聞きます', enabled: false },
+      {
+        label: 'このサイトのデータを消す…',
+        click: () => {
+          // Signs you out of this site in this app, so ask first.
+          void dialog
+            .showMessageBox(this.win, {
+              type: 'warning',
+              buttons: ['消す', 'キャンセル'],
+              defaultId: 1,
+              cancelId: 1,
+              message: `${host} のデータを消しますか？`,
+              detail: `${this.state.apps[appId]?.name ?? 'このアプリ'} で保存された ${host} の Cookie とサイトデータを消します。このサイトからはログアウトします。`,
+            })
+            .then(async ({ response }) => {
+              if (response !== 0 || wc.isDestroyed()) return
+              const ses = session.fromPartition(partition)
+              await ses.clearStorageData({ origin })
+              // Cookies for a parent domain (.example.com) are sent to this site too but are not under its origin.
+              const bare = new URL(origin).hostname
+              for (const c of await ses.cookies.get({})) {
+                const d = (c.domain ?? '').replace(/^\./, '')
+                if (!d || (bare !== d && !bare.endsWith(`.${d}`))) continue
+                const scheme = c.secure ? 'https' : 'http'
+                await ses.cookies.remove(`${scheme}://${d}${c.path ?? '/'}`, c.name).catch(() => {})
+              }
+              revokeFor(partition, url)
+              wc.reload()
+            })
+        },
+      },
+      { type: 'separator' },
+      { label: '拡張機能を管理…', click: () => this.openSettings('extensions') },
+    ]
+    Menu.buildFromTemplate(items).popup({ window: this.win, x: Math.round(x), y: Math.round(y) })
   }
 
   /** Extra right-click items from features such as extensions. */

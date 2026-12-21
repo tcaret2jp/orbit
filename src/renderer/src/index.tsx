@@ -135,6 +135,25 @@ function CopyUrl({ snap }: { snap: Snapshot }) {
   )
 }
 
+/** Arc's site controls, next to 🔗: zoom, camera and microphone, the site's data. */
+function SiteControls({ snap }: { snap: Snapshot }) {
+  const url = urlOf(snap)
+  const web = /^https?:/.test(url)
+  return (
+    <button
+      class="icon site-controls"
+      title="このサイトの設定"
+      disabled={!web}
+      onClick={(e) => {
+        const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
+        send({ type: 'siteMenu', x: r.left, y: r.bottom + 4 })
+      }}
+    >
+      <Icon name="controls" size={17} />
+    </button>
+  )
+}
+
 function Extensions({ snap }: { snap: Snapshot }) {
   const { runtime } = snap
   if (!runtime.activePartition || runtime.activeWebContentsId === undefined) return null
@@ -159,12 +178,12 @@ function TopBar({ snap }: { snap: Snapshot }) {
     <div class={`windowbar ${isMac ? 'mac' : ''}`}>
       <div class="windowbar-left">
         <SidebarToggle />
-        <span class="grow" />
         <NavButtons cur={cur} />
       </div>
       <div class="windowbar-center">
         <CopyUrl snap={snap} />
         <UrlButton snap={snap} />
+        <SiteControls snap={snap} />
         <Extensions snap={snap} />
       </div>
       <div class="windowbar-right">
@@ -245,6 +264,7 @@ function Sidebar({ snap, floating = false }: { snap: Snapshot; floating?: boolea
           <div class="urlbar">
             <UrlButton snap={snap} />
             <CopyUrl snap={snap} />
+            <SiteControls snap={snap} />
             <Extensions snap={snap} />
           </div>
         </>
@@ -290,6 +310,7 @@ function Sidebar({ snap, floating = false }: { snap: Snapshot; floating?: boolea
             title="アイコンと名前を変える"
             onClick={() => send({ type: 'openOverlay', mode: { kind: 'editSpace', spaceId: space.id } })}
           >
+            <span class="space-icon">{space.icon}</span>
             <span class="label">{space.name}</span>
           </button>
           <button

@@ -25,6 +25,8 @@ export type Command =
   | { type: 'emojiPanel' }
   /** Copy the URL of the page the URL field shows. */
   | { type: 'copyUrl' }
+  /** Arc's site controls next to the URL: zoom, camera/microphone, site data. x, y: where the menu opens, in window coordinates. */
+  | { type: 'siteMenu'; x: number; y: number }
   | { type: 'contextMenu'; target: 'app' | 'tab' | 'space'; id: string }
   | { type: 'peekToTab' }
   | { type: 'toggleSplit' }

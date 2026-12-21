@@ -2,7 +2,7 @@
 import { BrowserWindow, dialog, session as electronSession } from 'electron'
 import type { Session } from 'electron'
 
-/** Granted while the app runs: "origin|permission". */
+/** Granted while the app runs: "partition|origin|media:kinds". Each app has its own login, so its own grants. */
 const granted = new Set<string>()
 const prepared = new Set<string>()
 
@@ -17,6 +17,27 @@ function originOf(url: string): string {
   }
 }
 
+/** What this site was allowed while Orbit runs: "camera", "microphone" (the media keys granted for its origin). */
+export function grantedFor(partition: string, url: string): string[] {
+  const prefix = `${partition}|${originOf(url)}|media:`
+  const kinds = new Set<string>()
+  for (const k of granted) {
+    if (!originOf(url) || !k.startsWith(prefix)) continue
+    for (const kind of k.slice(prefix.length).split(',')) {
+      if (kind === 'video') kinds.add('camera')
+      if (kind === 'audio') kinds.add('microphone')
+    }
+  }
+  return [...kinds]
+}
+
+/** Take back camera and microphone from this site in this app; it asks again next time. */
+export function revokeFor(partition: string, url: string): void {
+  const origin = originOf(url)
+  if (!origin) return
+  for (const k of [...granted]) if (k.startsWith(`${partition}|${origin}|media:`)) granted.delete(k)
+}
+
 export function preparePartition(partition: string, win: () => BrowserWindow | undefined, appName: () => string): Session {
   const s = electronSession.fromPartition(partition)
   if (prepared.has(partition)) return s
@@ -27,7 +48,7 @@ export function preparePartition(partition: string, win: () => BrowserWindow | u
     if (permission !== 'media') return callback(false)
     const origin = originOf(details.requestingUrl ?? wc.getURL())
     const kinds = (details as Electron.MediaAccessPermissionRequest).mediaTypes ?? []
-    const key = `${origin}|media:${[...kinds].sort().join(',')}`
+    const key = `${partition}|${origin}|media:${[...kinds].sort().join(',')}`
     if (!origin.startsWith('https:') && !origin.startsWith('http://localhost')) return callback(false)
     if (granted.has(key)) return callback(true)
     const what = kinds.includes('video') && kinds.includes('audio') ? 'カメラとマイク' : kinds.includes('video') ? 'カメラ' : 'マイク'
@@ -52,7 +73,7 @@ export function preparePartition(partition: string, win: () => BrowserWindow | u
     if (permission === 'media') {
       const kind = (details as { mediaType?: string }).mediaType
       const origin = originOf(requestingOrigin)
-      return [...granted].some((k) => k.startsWith(`${origin}|media:`) && (!kind || k.includes(kind)))
+      return [...granted].some((k) => k.startsWith(`${partition}|${origin}|media:`) && (!kind || k.includes(kind)))
     }
     return false
   })

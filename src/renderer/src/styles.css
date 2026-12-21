@@ -23,21 +23,23 @@ button { font: inherit; color: inherit; }
 .topbar { display: flex; align-items: center; gap: 2px; height: 28px; padding: 0 2px; -webkit-app-region: drag; }
 .sidebar.mac .topbar { padding-left: 72px; }
 .topbar button { -webkit-app-region: no-drag; }
-.sidebar .topbar { height: 30px; gap: 4px; }
-.sidebar .topbar button.icon { width: 30px; height: 30px; color: var(--ink); opacity: 0.82; }
+/* 28px tall at 10px from the top: its middle (24px) is the middle of the macOS window buttons (y 17, 14px tall). */
+.sidebar .topbar { height: 28px; gap: 4px; }
+.sidebar .topbar button.icon { width: 30px; height: 28px; color: var(--ink); opacity: 0.82; }
 .sidebar .topbar button.icon:disabled { opacity: 0.3; }
 .sidebar .topbar button.icon svg { width: 19px; height: 19px; }
 .grow { flex: 1; }
 /* Toolbar across the top of the window (Arc's "show toolbar"). */
-.windowbar { flex: none; height: 40px; display: flex; align-items: center; padding: 0 8px; -webkit-app-region: drag; }
+/* Three columns, the sides always as wide as each other, so the URL sits in the middle of the window. */
+.windowbar { flex: none; height: 40px; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: 0 8px; -webkit-app-region: drag; }
 .windowbar button, .windowbar browser-action-list { -webkit-app-region: no-drag; }
-.windowbar-left { flex: none; display: flex; align-items: center; gap: 2px; padding-right: 8px; }
+.windowbar-left { display: flex; align-items: center; gap: 2px; padding-right: 8px; }
 .windowbar.mac .windowbar-left { padding-left: 72px; }
-.windowbar-center { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 4px; }
-.windowbar-center .url { flex: 0 1 420px; justify-content: center; background: transparent; padding: 5px 10px; color: var(--ink-soft); }
+.windowbar-center { min-width: 0; max-width: 520px; display: flex; align-items: center; justify-content: center; gap: 4px; }
+.windowbar-center .url { flex: 0 1 auto; justify-content: center; background: transparent; padding: 5px 10px; color: var(--ink-soft); }
 .windowbar-center .url:hover { background: var(--hover); color: var(--ink); }
 .windowbar-center .url .label { flex: 0 1 auto; }
-.windowbar-right { flex: none; display: flex; align-items: center; gap: 2px; }
+.windowbar-right { display: flex; align-items: center; justify-content: flex-end; gap: 2px; }
 button.icon { border: none; background: none; width: 26px; height: 26px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; color: var(--ink-soft); cursor: default; }
 button.icon:hover:not(:disabled) { background: var(--hover); color: var(--ink); }
 button.icon:disabled { opacity: 0.35; }
@@ -66,10 +68,12 @@ browser-action-list.extensions::part(action):hover { background-color: var(--hov
 
 .scroll { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 1px; margin: 0 -2px; padding: 0 2px; }
 .scroll::-webkit-scrollbar { width: 0; }
-.space-name { display: flex; align-items: center; gap: 8px; padding: 8px 4px 2px 10px; min-height: 30px; color: var(--ink-soft); font-size: 13px; font-weight: 500; }
+.space-name { display: flex; align-items: center; gap: 8px; padding: 8px 4px 2px 8px; min-height: 30px; color: var(--ink-soft); font-size: 13px; font-weight: 500; }
 .space-name button.icon { opacity: 0; margin-left: auto; }
 .space-name:hover button.icon { opacity: 1; }
-.space-title { flex: 1; min-width: 0; display: flex; border: none; background: none; padding: 0; text-align: left; color: inherit; font: inherit; }
+.space-icon { width: 22px; height: 22px; flex: none; display: inline-flex; align-items: center; justify-content: center; border-radius: 5px; font-size: 14px; }
+.space-title:hover .space-icon { background: var(--hover); }
+.space-title { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; border: none; background: none; padding: 0; text-align: left; color: inherit; font: inherit; }
 .row { display: flex; align-items: center; gap: 12px; padding: 0 10px; height: 38px; border-radius: 10px; font-size: 14.5px; font-weight: 500; white-space: nowrap; border: none; background: none; text-align: left; width: 100%; }
 .row:hover { background: var(--hover); }
 .row.on { background: var(--glass-strong); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08); }
@@ -362,7 +366,8 @@ body.float { background: transparent !important; }
   .sidebar.mac .topbar button.icon svg { width: 16px; height: 16px; }
 }
 .windowbar { min-width: 0; overflow: hidden; container-type: inline-size; container-name: windowbar; }
-.windowbar-left, .windowbar-right { min-width: 0; }
+/* The sides never shrink below their buttons (the centre gives way first), so nothing is cut off in a narrow window. */
+.windowbar-left, .windowbar-right { min-width: max-content; }
 .windowbar-center { overflow: hidden; }
 .windowbar-center > button.icon { flex: none; }
 .windowbar-center browser-action-list.extensions { flex: 0 1 auto; min-width: 0; overflow: hidden; }
@@ -371,7 +376,7 @@ body.float { background: transparent !important; }
   .windowbar-center browser-action-list.extensions { display: none; }
 }
 @container windowbar (max-width: 420px) {
-  .windowbar .split-button, .windowbar .copy-url { display: none; }
+  .windowbar .split-button, .windowbar .copy-url, .windowbar .site-controls { display: none; }
 }
 /* Dialogs and the command bar stay inside small windows. */
 .command { max-width: calc(100vw - 24px); }
