@@ -281,7 +281,7 @@ function Sidebar({ snap, floating = false }: { snap: Snapshot; floating?: boolea
         </>
       )}
 
-      {/* Favorites are one pool shared by every space, so the shelf stays even when empty: it says so and takes a drop. */}
+      {/* Favorites are one pool shared by every space, so the shelf stays even when empty and takes a drop. */}
       {state.favoriteIds.length === 0 ? (
         <div class="favorites-empty" {...drag('favorites', null, 0)} title="お気に入りはすべてのスペースで共通です">
           <div class="favorites empty">
@@ -289,9 +289,6 @@ function Sidebar({ snap, floating = false }: { snap: Snapshot; floating?: boolea
             <span class="slot" />
             <span class="slot" />
           </div>
-          <p class="favorites-hint">お気に入り（全スペース共通）
-            <br />
-            アプリをここへドラッグ</p>
         </div>
       ) : (
         <div class="favorites" {...drag('favorites', null, state.favoriteIds.length)}>

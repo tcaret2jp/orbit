@@ -65,10 +65,9 @@ browser-action-list.extensions::part(action):hover { background-color: var(--hov
 .tile:hover { background: rgba(255, 255, 255, 0.5); }
 .tile.on { background: var(--glass-strong); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08); }
 .tile .badge { position: absolute; top: 5px; right: 6px; }
-/* No favorites yet: three dashed slots and a line saying they are shared by every space. */
+/* No favorites yet: three dashed slots to drop apps on. */
 .favorites-empty { display: flex; flex-direction: column; gap: 6px; border-radius: 12px; }
 .favorites.empty .slot { height: 40px; border-radius: 12px; border: 1.5px dashed rgba(31, 42, 48, 0.2); }
-.favorites-hint { margin: 0; padding: 0 4px; font-size: 11px; line-height: 1.4; color: var(--ink-soft); }
 body.dark .favorites.empty .slot { border-color: rgba(255, 255, 255, 0.26); }
 
 .scroll { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 1px; margin: 0 -2px; padding: 0 2px; }
