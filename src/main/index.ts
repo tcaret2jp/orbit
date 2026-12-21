@@ -22,8 +22,12 @@ function linkIn(argv: string[]): string | undefined {
   return argv.slice(1).find((a) => /^https?:\/\//i.test(a))
 }
 
+/** Orbit is starting again after a reinstall (see install.ts): nothing may open meanwhile. */
+let restarting = false
+
 /** A link clicked in another app, with Orbit as the default browser: ask where it should open. */
 function openLink(url: string): void {
+  if (restarting) return
   if (orbit && !orbit.win.isDestroyed()) return orbit.askWhere(url)
   early.push(url)
   // On macOS Orbit keeps running after its window is closed. A link then makes Orbit again, hidden, and asks at
@@ -82,13 +86,15 @@ function connectUpdater(o: Orbit): void {
     else if (cmd.type === 'openReleases') openReleasesPage()
     else previous(cmd)
   }
-  setupUpdater(() => !orbit || orbit.win.isDestroyed() || orbit.state.settings.autoUpdate)
+  // The setting is read from the saved state, which stays after the window is closed (macOS).
+  setupUpdater(() => orbit?.state.settings.autoUpdate ?? true)
 }
 
 if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else if (checkInstall()) {
-  // A reinstalled Orbit: the old data is gone and Orbit is starting again on an empty folder.
+  // A reinstalled Orbit: the old data is going to the Trash and Orbit starts again on an empty folder.
+  restarting = true
 } else {
   app.on('second-instance', (_e, argv) => {
     const link = linkIn(argv)

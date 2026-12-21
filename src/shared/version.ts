@@ -67,8 +67,8 @@ export function parseFeed(text: string): ReleaseFeed | undefined {
 
 /** The zip for this Mac in a feed (the dmg is for people, the zip for updating). */
 export function zipFor(feed: ReleaseFeed, arch: string): ReleaseFile | undefined {
-  const zips = feed.files.filter((f) => f.url.endsWith('.zip'))
-  return zips.find((f) => f.url.includes(arch)) ?? zips[0]
+  // Only one built for this Mac's processor: an x64 build on an arm64 Mac (or the other way) is not offered.
+  return feed.files.find((f) => f.url.endsWith('.zip') && f.url.includes(`-${arch}`))
 }
 
 /** Only plain file names from the feed go into the download URL. */

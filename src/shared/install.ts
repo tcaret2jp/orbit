@@ -11,8 +11,8 @@
 export type InstallDecision = 'ok' | 'skip' | 'fresh' | 'adopt' | 'wipe'
 
 export interface InstallFacts {
-  /** The id written on the app bundle, if any. */
-  bundleMark: string | undefined
+  /** The id written on the app bundle, if any. null: it could not be read (never a reason to remove anything). */
+  bundleMark: string | undefined | null
   /** The id in install.json in the data folder, if any. */
   fileMark: string | undefined
   /** The data folder holds anything Orbit saved (state, history, logins, extensions). */
@@ -23,7 +23,7 @@ export interface InstallFacts {
 
 export function decideInstall(f: InstallFacts): InstallDecision {
   if (f.fileMark && f.bundleMark === f.fileMark) return 'ok'
-  if (!f.writable) return 'skip'
+  if (!f.writable || f.bundleMark === null) return 'skip'
   if (!f.fileMark) return f.hasData ? 'adopt' : 'fresh'
   return 'wipe'
 }
@@ -33,8 +33,9 @@ export function decideInstall(f: InstallFacts): InstallDecision {
  * translocated copy, a fresh build in dist/) shares the same data folder, and must never remove it.
  */
 export function isInstalledBundle(bundlePath: string, home: string): boolean {
-  const parent = bundlePath.replace(/\/[^/]+\.app\/?$/, '')
-  return parent === '/Applications' || parent === `${home}/Applications`
+  // Only the one named Orbit.app: "Orbit 2.app" or "Orbit copy.app" are other copies.
+  const m = bundlePath.match(/^(.*)\/Orbit\.app\/?$/)
+  return !!m && (m[1] === '/Applications' || m[1] === `${home}/Applications`)
 }
 
 /** Files Chromium holds while Orbit runs: never removed when wiping. */

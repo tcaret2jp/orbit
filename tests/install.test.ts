@@ -11,7 +11,9 @@ describe('install check', () => {
     expect(decideInstall({ ...base, bundleMark: 'b', fileMark: 'a', hasData: true })).toBe('wipe')
   })
   it('never wipes from a copy it cannot mark', () => expect(decideInstall({ ...base, fileMark: 'a', hasData: true, writable: false })).toBe('skip'))
+  it('never wipes when the bundle mark cannot be read', () => expect(decideInstall({ ...base, bundleMark: null, fileMark: 'a', hasData: true })).toBe('skip'))
   it('checks only copies in an Applications folder', () => {
+    expect(isInstalledBundle('/Applications/Orbit 2.app', '/Users/t')).toBe(false)
     expect(isInstalledBundle('/Applications/Orbit.app', '/Users/t')).toBe(true)
     expect(isInstalledBundle('/Users/t/Applications/Orbit.app', '/Users/t')).toBe(true)
     expect(isInstalledBundle('/Volumes/Orbit 0.2.0/Orbit.app', '/Users/t')).toBe(false)

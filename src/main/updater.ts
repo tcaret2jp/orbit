@@ -5,13 +5,15 @@
 import { app, net, shell } from 'electron'
 import { execFile, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { accessSync, constants, createWriteStream, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { accessSync, constants, createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { Readable, Transform } from 'node:stream'
+import { pipeline } from 'node:stream/promises'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import type { UpdateInfo } from '../shared/types'
 import { compareVersions, isSafeFileName, parseFeed, zipFor } from '../shared/version'
 import { isInstalledBundle } from '../shared/install'
-import { bundlePath, installId, INSTALL_XATTR } from './install'
+import { bundlePath, installId, INSTALL_XATTR, isMarkable, readBundleMark } from './install'
 
 const run = promisify(execFile)
 
@@ -46,16 +48,18 @@ export function onUpdateChange(fn: () => void): () => void {
 
 /** This copy of Orbit can replace itself: installed in an Applications folder that it may write to. */
 function canUpdate(): boolean {
-  if (!app.isPackaged || process.platform !== 'darwin') return false
+  // A test data folder has no install mark to carry over: never swap the real app from there.
+  if (!app.isPackaged || process.platform !== 'darwin' || process.env.ORBIT_USER_DATA) return false
   const bundle = bundlePath()
-  if (!isInstalledBundle(bundle, app.getPath('home'))) return false
+  if (!isInstalledBundle(bundle, app.getPath('home')) || !isMarkable(bundle)) return false
   try {
     accessSync(join(bundle, '..'), constants.W_OK)
-    accessSync(bundle, constants.W_OK)
-    return true
   } catch {
     return false
   }
+  // The new bundle must carry this install's mark, or it would take itself for a reinstall.
+  const id = installId()
+  return !!id && readBundleMark(bundle) === id
 }
 
 function updatesDir(): string {
@@ -66,19 +70,25 @@ async function download(url: string, file: string): Promise<string> {
   const res = await net.fetch(url)
   if (!res.ok || !res.body) throw new Error(`download failed (${res.status})`)
   const hash = createHash('sha512')
-  const out = createWriteStream(file)
-  const reader = res.body.getReader()
-  try {
-    for (;;) {
-      const { done, value } = await reader.read()
-      if (done) break
-      hash.update(value)
-      if (!out.write(value)) await new Promise((r) => out.once('drain', r))
-    }
-  } finally {
-    await new Promise<void>((r, j) => out.end((e?: Error | null) => (e ? j(e) : r())))
-  }
+  const hashing = new Transform({
+    transform(chunk: Buffer, _enc, cb) {
+      hash.update(chunk)
+      cb(null, chunk)
+    },
+  })
+  // pipeline passes on errors from any side (a full disk, a broken connection).
+  await pipeline(Readable.fromWeb(res.body as import('node:stream/web').ReadableStream), hashing, createWriteStream(file))
   return hash.digest('base64')
+}
+
+/** The unpacked bundle is a whole Orbit: the same app id, and its program is there. */
+function looksLikeOrbit(bundle: string): boolean {
+  try {
+    const plist = readFileSync(join(bundle, 'Contents', 'Info.plist'), 'utf8')
+    return plist.includes('<string>dev.tcaret2jp.orbit</string>') && existsSync(join(bundle, 'Contents', 'MacOS', 'Orbit'))
+  } catch {
+    return false
+  }
 }
 
 /** Look for a newer version; download and unpack it if there is one. */
@@ -108,7 +118,7 @@ export async function checkForUpdate(): Promise<void> {
     await run('/usr/bin/ditto', ['-x', '-k', file, unpacked])
     rmSync(file, { force: true })
     const next = join(unpacked, 'Orbit.app')
-    if (!existsSync(join(next, 'Contents', 'MacOS'))) throw new Error('the release has no Orbit.app')
+    if (!looksLikeOrbit(next)) throw new Error('the release has no Orbit.app')
     readyApp = next
     set({ status: 'ready' })
   } catch (e) {
@@ -119,32 +129,46 @@ export async function checkForUpdate(): Promise<void> {
   }
 }
 
-/** The script that swaps the bundle once Orbit has quit, then (optionally) opens the new one. */
+/**
+ * The script that swaps the bundle once Orbit has quit, then (optionally) opens the new one.
+ * The new bundle is copied beside the old one and marked first, so Orbit.app is never there without its mark;
+ * the swap itself is two renames on the same disk. The old bundle stays beside it until the new one has started
+ * (install.ts tidies it), and comes back if anything fails.
+ */
 const SCRIPT = `#!/bin/bash
 PID="$1"; OLD="$2"; NEW="$3"; MARK="$4"; REOPEN="$5"; XATTR_NAME="$6"
+reopen() { [ "$REOPEN" = 1 ] && open "$OLD"; }
 for i in $(seq 1 300); do kill -0 "$PID" 2>/dev/null || break; sleep 0.2; done
+# Still running (the quit was cancelled, or it hangs): never swap a running app.
+if kill -0 "$PID" 2>/dev/null; then exit 1; fi
+[ -n "$MARK" ] || { reopen; exit 1; }
+STAGED="$OLD.new-$$"
 BAK="$OLD.updating-$$"
-if ! mv "$OLD" "$BAK"; then [ "$REOPEN" = 1 ] && open "$OLD"; exit 1; fi
-ok=0
-if /usr/bin/ditto "$NEW" "$OLD"; then
-  /usr/bin/xattr -dr com.apple.quarantine "$OLD" 2>/dev/null
-  if [ -z "$MARK" ] || /usr/bin/xattr -w "$XATTR_NAME" "$MARK" "$OLD"; then ok=1; fi
-fi
-if [ "$ok" = 1 ]; then
-  rm -rf "$BAK"
-else
-  rm -rf "$OLD"; mv "$BAK" "$OLD"
+rm -rf "$STAGED"
+if ! /usr/bin/ditto "$NEW" "$STAGED"; then rm -rf "$STAGED"; reopen; exit 1; fi
+/usr/bin/xattr -dr com.apple.quarantine "$STAGED" 2>/dev/null
+/usr/bin/xattr -w "$XATTR_NAME" "$MARK" "$STAGED"
+if [ "$(/usr/bin/xattr -p "$XATTR_NAME" "$STAGED" 2>/dev/null)" != "$MARK" ]; then rm -rf "$STAGED"; reopen; exit 1; fi
+if ! mv "$OLD" "$BAK"; then rm -rf "$STAGED"; reopen; exit 1; fi
+if ! mv "$STAGED" "$OLD"; then
+  mv "$BAK" "$OLD"
+  rm -rf "$STAGED"
+  reopen
+  exit 1
 fi
 rm -rf "$(dirname "$(dirname "$NEW")")"
-[ "$REOPEN" = 1 ] && open "$OLD"
+reopen
 rm -f "$0"
 `
 
 let installing = false
 
-/** Swap in the downloaded version when Orbit quits. `reopen`: start the new Orbit afterwards. */
+/** Start the new Orbit after the swap ("Restart to update"); otherwise it just installs on quit. */
+let reopenAfter = false
+
+/** Swap in the downloaded version now that Orbit is quitting. */
 function startInstall(reopen: boolean): boolean {
-  if (!readyApp || installing) return false
+  if (!readyApp || installing || !canUpdate()) return false
   installing = true
   const script = join(app.getPath('temp'), `orbit-update-${process.pid}.sh`)
   writeFileSync(script, SCRIPT, { mode: 0o700 })
@@ -156,9 +180,11 @@ function startInstall(reopen: boolean): boolean {
   return true
 }
 
-/** "Restart to update". */
+/** "Restart to update": quit, and the swap starts once quitting is certain (will-quit). */
 export function restartToUpdate(): void {
-  if (startInstall(true)) app.quit()
+  if (!readyApp) return
+  reopenAfter = true
+  app.quit()
 }
 
 export function openReleasesPage(): void {
@@ -178,7 +204,8 @@ export function setupUpdater(isAutoOn: () => boolean): void {
   }
   setTimeout(tick, FIRST_CHECK_MS)
   timer = setInterval(tick, EVERY_MS)
+  // Only here is quitting certain (before-quit can still be cancelled).
   app.on('will-quit', () => {
-    startInstall(false)
+    startInstall(reopenAfter)
   })
 }
