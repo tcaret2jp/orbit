@@ -19,10 +19,14 @@ button { font: inherit; color: inherit; }
 /* ---------- sidebar ---------- */
 .window { height: 100vh; display: flex; flex-direction: column; }
 .below { flex: 1; min-height: 0; display: flex; position: relative; }
-.sidebar { position: relative; flex: none; height: 100%; display: flex; flex-direction: column; gap: 8px; padding: 10px 8px 8px; }
+.sidebar { position: relative; flex: none; height: 100%; display: flex; flex-direction: column; gap: 12px; padding: 10px 10px 8px; }
 .topbar { display: flex; align-items: center; gap: 2px; height: 28px; padding: 0 2px; -webkit-app-region: drag; }
 .sidebar.mac .topbar { padding-left: 72px; }
 .topbar button { -webkit-app-region: no-drag; }
+.sidebar .topbar { height: 30px; gap: 4px; }
+.sidebar .topbar button.icon { width: 30px; height: 30px; color: var(--ink); opacity: 0.82; }
+.sidebar .topbar button.icon:disabled { opacity: 0.3; }
+.sidebar .topbar button.icon svg { width: 19px; height: 19px; }
 .grow { flex: 1; }
 /* Toolbar across the top of the window (Arc's "show toolbar"). */
 .windowbar { flex: none; height: 40px; display: flex; align-items: center; padding: 0 8px; -webkit-app-region: drag; }
@@ -40,29 +44,33 @@ button.icon:disabled { opacity: 0.35; }
 button.icon.active { color: var(--ink); background: var(--hover); }
 button.icon.small { width: 22px; height: 22px; }
 
-.urlbar { display: flex; align-items: center; gap: 4px; }
-.url { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; border: none; text-align: left; background: var(--glass); border-radius: var(--radius); padding: 7px 10px; color: var(--ink); }
-.url:hover { background: rgba(255, 255, 255, 0.5); }
+.urlbar { display: flex; align-items: center; gap: 2px; height: 40px; padding: 0 6px 0 2px; background: var(--glass); border-radius: 12px; transition: background-color 0.16s ease; }
+.urlbar:hover { background: rgba(255, 255, 255, 0.46); }
+.url { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; border: none; text-align: left; background: transparent; border-radius: 10px; padding: 7px 10px; color: var(--ink); }
+.urlbar .url { font-size: 15px; font-weight: 500; letter-spacing: 0.01em; height: 100%; }
+.urlbar button.icon { width: 28px; height: 28px; color: var(--ink); opacity: 0.78; }
+.urlbar button.icon:hover:not(:disabled) { opacity: 1; background: rgba(255, 255, 255, 0.4); }
+.urlbar button.icon:disabled { opacity: 0.3; }
+body.dark .urlbar button.icon:hover:not(:disabled) { background: rgba(0, 0, 0, 0.18); }
 browser-action-list.extensions { display: flex; gap: 2px; -webkit-app-region: no-drag; }
 browser-action-list.extensions::part(action) { width: 26px; height: 26px; border-radius: 6px; background-color: transparent; }
 browser-action-list.extensions::part(action):hover { background-color: var(--hover); }
 .spinner { width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid var(--ink-soft); border-top-color: transparent; animation: spin 0.8s linear infinite; flex: none; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
-.favorites { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
-.tile { position: relative; height: 40px; border-radius: var(--radius); background: var(--glass); display: flex; align-items: center; justify-content: center; }
+.favorites { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.tile { position: relative; height: 56px; border-radius: 12px; background: var(--glass); display: flex; align-items: center; justify-content: center; }
 .tile:hover { background: rgba(255, 255, 255, 0.5); }
 .tile.on { background: var(--glass-strong); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08); }
 .tile .badge { position: absolute; top: 5px; right: 6px; }
 
 .scroll { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 1px; margin: 0 -2px; padding: 0 2px; }
 .scroll::-webkit-scrollbar { width: 0; }
-.space-name { display: flex; align-items: center; gap: 8px; padding: 6px 8px 4px; color: var(--ink-soft); font-weight: 500; }
+.space-name { display: flex; align-items: center; gap: 8px; padding: 8px 4px 2px 10px; min-height: 30px; color: var(--ink-soft); font-size: 13px; font-weight: 500; }
 .space-name button.icon { opacity: 0; margin-left: auto; }
 .space-name:hover button.icon { opacity: 1; }
-.space-icon { width: 22px; height: 22px; border: none; background: none; padding: 0; border-radius: 5px; text-align: center; font-size: 14px; }
-.space-icon:hover { background: var(--hover); }
-.row { display: flex; align-items: center; gap: 9px; padding: 0 8px; height: 34px; border-radius: var(--radius); white-space: nowrap; border: none; background: none; text-align: left; width: 100%; }
+.space-title { flex: 1; min-width: 0; display: flex; border: none; background: none; padding: 0; text-align: left; color: inherit; font: inherit; }
+.row { display: flex; align-items: center; gap: 12px; padding: 0 10px; height: 38px; border-radius: 10px; font-size: 14.5px; font-weight: 500; white-space: nowrap; border: none; background: none; text-align: left; width: 100%; }
 .row:hover { background: var(--hover); }
 .row.on { background: var(--glass-strong); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08); }
 .row.split, .tile.split { background: rgba(255, 255, 255, 0.6); }
@@ -165,7 +173,8 @@ button.link { align-self: flex-start; border: none; background: none; padding: 0
 /* ---------- 🔗 copy URL ---------- */
 .copy-url { position: relative; }
 .copy-url .emoji { font-size: 13px; line-height: 1; filter: saturate(0.85); transition: transform 0.2s cubic-bezier(0.2, 0.9, 0.3, 1.6); }
-.copy-url:hover .emoji { transform: rotate(-12deg) scale(1.1); }
+.copy-url svg { transition: transform 0.2s cubic-bezier(0.2, 0.9, 0.3, 1.6); }
+.copy-url:hover .emoji, .copy-url:hover svg { transform: rotate(-12deg) scale(1.1); }
 .copy-url.copied .emoji { color: #1d8a4a; font-weight: 700; animation: badge-in 0.3s cubic-bezier(0.2, 0.9, 0.3, 1.6); }
 .copied-tip { position: absolute; top: 30px; left: 50%; transform: translateX(-50%); white-space: nowrap; font-size: 11px; color: #fff; background: rgba(20, 24, 30, 0.86); padding: 3px 8px; border-radius: 6px; pointer-events: none; animation: tip 1.4s ease forwards; z-index: 5; }
 @keyframes tip { 0% { opacity: 0; transform: translate(-50%, -4px); } 12%, 80% { opacity: 1; transform: translate(-50%, 0); } 100% { opacity: 0; } }
@@ -313,7 +322,7 @@ body.dark {
   --glass-strong: rgba(255, 255, 255, 0.26);
   --hover: rgba(255, 255, 255, 0.12);
 }
-body.dark .url:hover, body.dark .tile:hover { background: rgba(255, 255, 255, 0.2); }
+body.dark .urlbar:hover, body.dark .tile:hover { background: rgba(255, 255, 255, 0.2); }
 body.dark .divider { background: rgba(255, 255, 255, 0.18); }
 body.dark .favicon.letter { background: rgba(255, 255, 255, 0.2); }
 
@@ -335,12 +344,22 @@ body.float { background: transparent !important; }
 .topbar > *, .urlbar > button.icon { flex: none; }
 .urlbar browser-action-list.extensions { flex: 0 1 auto; min-width: 0; overflow: hidden; }
 .spacebar { min-width: 0; overflow: hidden; max-height: 68px; }
-@container sidebar (max-width: 236px) {
+/* The bigger top-bar buttons (30px, 4px apart). Measured inside the sidebar's 10px padding, macOS needs 244px for
+   all five (after the 72px of window buttons), 210px without Split View, 176px without reload; below that they
+   shrink so back and forward still fit at the narrowest sidebar (180px wide, 160px inside). */
+@container sidebar (max-width: 243px) {
   .sidebar.mac .topbar .split-button { display: none; }
 }
-@container sidebar (max-width: 206px) {
+@container sidebar (max-width: 209px) {
   .sidebar.mac .topbar .reload-button { display: none; }
+}
+@container sidebar (max-width: 173px) {
   .topbar .split-button { display: none; }
+}
+@container sidebar (max-width: 175px) {
+  .sidebar.mac .topbar { gap: 2px; }
+  .sidebar.mac .topbar button.icon { width: 26px; height: 26px; }
+  .sidebar.mac .topbar button.icon svg { width: 16px; height: 16px; }
 }
 .windowbar { min-width: 0; overflow: hidden; container-type: inline-size; container-name: windowbar; }
 .windowbar-left, .windowbar-right { min-width: 0; }

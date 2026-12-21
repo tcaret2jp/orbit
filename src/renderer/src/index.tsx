@@ -129,7 +129,7 @@ function CopyUrl({ snap }: { snap: Snapshot }) {
         timer.current = window.setTimeout(() => setCopied(false), 1400)
       }}
     >
-      <span class="emoji">{copied ? '✓' : '🔗'}</span>
+      {copied ? <span class="emoji">✓</span> : <Icon name="link" size={17} />}
       {copied && <span class="copied-tip">コピーしました</span>}
     </button>
   )
@@ -241,9 +241,10 @@ function Sidebar({ snap, floating = false }: { snap: Snapshot; floating?: boolea
             <SplitButton on={!!split} />
             <NavButtons cur={cur} />
           </div>
+          {/* Like Arc: one rounded field, the domain on the left, its buttons inside on the right. */}
           <div class="urlbar">
-            <CopyUrl snap={snap} />
             <UrlButton snap={snap} />
+            <CopyUrl snap={snap} />
             <Extensions snap={snap} />
           </div>
         </>
@@ -267,7 +268,7 @@ function Sidebar({ snap, floating = false }: { snap: Snapshot; floating?: boolea
                 }}
                 {...drag('favorites', id, i)}
               >
-                <Favicon src={info(id)?.favicon ?? app.favicon} label={app.name} size={18} />
+                <Favicon src={info(id)?.favicon ?? app.favicon} label={app.name} size={20} />
                 <Unread n={info(id)?.unread ?? 0} settings={state.settings} />
               </div>
             )
@@ -285,13 +286,12 @@ function Sidebar({ snap, floating = false }: { snap: Snapshot; floating?: boolea
           {...drag('pinned', null, pinned.length)}
         >
           <button
-            class="space-icon"
+            class="space-title"
             title="アイコンと名前を変える"
             onClick={() => send({ type: 'openOverlay', mode: { kind: 'editSpace', spaceId: space.id } })}
           >
-            {space.icon}
+            <span class="label">{space.name}</span>
           </button>
-          <span class="label">{space.name}</span>
           <button
             class="icon small"
             title="アプリを追加 (⌘N)"
