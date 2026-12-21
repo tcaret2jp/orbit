@@ -255,9 +255,9 @@ function Sidebar({ snap, floating = false }: { snap: Snapshot; floating?: boolea
       ) : (
         <>
           <div class="topbar">
+            {/* Like Arc: sidebar, back, forward, reload, always all four (Split View is ⌘⇧= and in the top bar). */}
             <SidebarToggle />
             <span class="grow" />
-            <SplitButton on={!!split} />
             <NavButtons cur={cur} />
           </div>
           {/* Like Arc: one rounded field, the domain on the left, its buttons inside on the right. */}

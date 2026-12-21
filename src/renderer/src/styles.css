@@ -348,23 +348,6 @@ body.float { background: transparent !important; }
 .topbar > *, .urlbar > button.icon { flex: none; }
 .urlbar browser-action-list.extensions { flex: 0 1 auto; min-width: 0; overflow: hidden; }
 .spacebar { min-width: 0; overflow: hidden; max-height: 68px; }
-/* The bigger top-bar buttons (30px, 4px apart). Measured inside the sidebar's 10px padding, macOS needs 244px for
-   all five (after the 72px of window buttons), 210px without Split View, 176px without reload; below that they
-   shrink so back and forward still fit at the narrowest sidebar (180px wide, 160px inside). */
-@container sidebar (max-width: 243px) {
-  .sidebar.mac .topbar .split-button { display: none; }
-}
-@container sidebar (max-width: 209px) {
-  .sidebar.mac .topbar .reload-button { display: none; }
-}
-@container sidebar (max-width: 173px) {
-  .topbar .split-button { display: none; }
-}
-@container sidebar (max-width: 175px) {
-  .sidebar.mac .topbar { gap: 2px; }
-  .sidebar.mac .topbar button.icon { width: 26px; height: 26px; }
-  .sidebar.mac .topbar button.icon svg { width: 16px; height: 16px; }
-}
 .windowbar { min-width: 0; overflow: hidden; container-type: inline-size; container-name: windowbar; }
 /* The sides never shrink below their buttons (the centre gives way first), so nothing is cut off in a narrow window. */
 .windowbar-left, .windowbar-right { min-width: max-content; }

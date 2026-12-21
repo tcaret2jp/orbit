@@ -54,7 +54,9 @@ export function windowColor(state: State, home = false): string {
   return home ? STAGE_BG : activeSpace(state).color
 }
 
-export const SIDEBAR_MIN = 180
+/** Narrow enough for a small window, wide enough that the top row keeps all its buttons at full size on a Mac:
+ *  72px of window buttons + four 30px buttons 4px apart, inside 10px padding. */
+export const SIDEBAR_MIN = 230
 export const SIDEBAR_MAX = 440
 /** The page area never gets narrower than this: a narrow window shrinks the sidebar first. */
 export const PAGE_MIN = 320
