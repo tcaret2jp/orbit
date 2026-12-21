@@ -113,6 +113,19 @@ export class HistoryFile {
     return appId ? (this.data[appId] ?? []) : []
   }
 
+  /**
+   * Every app's history, each entry with the app whose login it was visited in: `first`'s own pages come first
+   * (so they win a page both visited, and are never crowded out), then the rest, newest first.
+   */
+  all(first?: string): (HistoryEntry & { appId: string })[] {
+    const own = this.forApp(first).map((h) => ({ ...h, appId: first! }))
+    const rest = Object.entries(this.data)
+      .filter(([appId]) => appId !== first)
+      .flatMap(([appId, list]) => list.map((h) => ({ ...h, appId })))
+      .sort((a, b) => b.at - a.at)
+    return [...own, ...rest]
+  }
+
   removeApp(appId: string): void {
     const had = !!this.data[appId]
     delete this.data[appId]

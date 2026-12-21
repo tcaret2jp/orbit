@@ -58,7 +58,8 @@ function score(text: string, query: string): number {
 export function suggest(
   state: State,
   views: Record<string, ViewInfo>,
-  history: HistoryEntry[],
+  /** Visited pages; `appId` is the app whose login each was visited in (the current app's when missing). */
+  history: (HistoryEntry & { appId?: string })[],
   query: string,
   currentViewId?: string,
   limit = 8,
@@ -103,7 +104,9 @@ export function suggest(
       const r = Math.max(score(h.title, q), score(h.url, q))
       if (r > 0) {
         seen.add(h.url)
-        out.push({ s: { kind: 'history', target: h.url, title: h.title || h.url, subtitle: hostOf(h.url), appId }, rank: 10 + r })
+        const from = h.appId ?? appId
+        // The current app's pages first among history.
+        out.push({ s: { kind: 'history', target: h.url, title: h.title || h.url, subtitle: hostOf(h.url), appId: from }, rank: 10 + r + (from === appId ? 0.5 : 0) })
       }
       if (seen.size >= limit) break
     }

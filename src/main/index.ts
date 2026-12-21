@@ -213,7 +213,7 @@ function selfTest(o: Orbit): void {
     if (what === 'search' || what === 'where') {
       o.run({ type: 'openOverlay', mode: { kind: 'command', editUrl: false } })
       // Type a phrase into the command bar, as a user would.
-      setTimeout(() => void o.overlayWebContents().executeJavaScript(`(() => { const i = document.querySelector('.command input'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(i, 'iphone ケース'); i.dispatchEvent(new Event('input', { bubbles: true })) })()`).catch(() => {}), 600)
+      setTimeout(() => void o.overlayWebContents().executeJavaScript(`(() => { const i = document.querySelector('.command input'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(i, ${JSON.stringify(process.env.ORBIT_SELFTEST_QUERY ?? 'iphone ケース')}); i.dispatchEvent(new Event('input', { bubbles: true })) })()`).catch(() => {}), 600)
       // where: press Enter on the first search, to get to "where to open".
       if (what === 'where') setTimeout(() => void o.overlayWebContents().executeJavaScript(`document.querySelector('.command input')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`).catch(() => {}), 1600)
     }

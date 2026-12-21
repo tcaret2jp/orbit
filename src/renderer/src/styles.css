@@ -149,7 +149,7 @@ body.dark .favorites.empty .slot { border-color: rgba(255, 255, 255, 0.26); }
 .result.on svg { color: #fff; }
 .result.on .result-sub { color: rgba(255, 255, 255, 0.72); }
 .result .favicon { padding: 3px; margin: -3px; box-sizing: content-box; border-radius: 6px; }
-.result.on .favicon { background: #fff; }
+.result.on .favicon { background: rgba(255, 255, 255, 0.28); }
 .result small { color: #888; font-size: 11px; flex: none; }
 .result small.kind { padding: 2px 8px; border-radius: 999px; background: rgba(0, 0, 0, 0.05); color: #8a8a95; }
 .result.on small { color: rgba(255, 255, 255, 0.85); }

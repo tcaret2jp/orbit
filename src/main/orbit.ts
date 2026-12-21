@@ -1163,8 +1163,10 @@ export class Orbit {
     ipcMain.handle(CH.suggest, (e, query: string) => {
       if (!this.isOwnUi(e.sender)) return []
       const current = this.activeViewId()
+      // Every app's history (the current app's comes first): a page is found wherever you visited it.
+      // Picked from the URL field it opens in the tab being edited, like typing its URL there.
       const appId = current ? M.appIdOfView(this.state, current) : undefined
-      return suggest(this.state, Object.fromEntries(this.info), this.history.forApp(appId), query, current)
+      return suggest(this.state, Object.fromEntries(this.info), this.history.all(appId), query, current)
     })
     ipcMain.handle(CH.browsers, (e) => (this.isOwnUi(e.sender) ? browserTargets() : []))
     ipcMain.removeAllListeners(CH.peek)

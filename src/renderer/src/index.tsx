@@ -289,7 +289,9 @@ function Sidebar({ snap, floating = false }: { snap: Snapshot; floating?: boolea
             <span class="slot" />
             <span class="slot" />
           </div>
-          <p class="favorites-hint">お気に入り：どのスペースでも上に出ます。アプリをここへドラッグ</p>
+          <p class="favorites-hint">お気に入り（全スペース共通）
+            <br />
+            アプリをここへドラッグ</p>
         </div>
       ) : (
         <div class="favorites" {...drag('favorites', null, state.favoriteIds.length)}>
@@ -382,7 +384,7 @@ function Sidebar({ snap, floating = false }: { snap: Snapshot; floating?: boolea
                   send({ type: 'closeTab', tabId: id })
                 }}
               >
-                <Icon name="close" size={15} />
+                <Icon name="close" size={16} />
               </button>
             </div>
           )
