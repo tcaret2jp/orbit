@@ -1,4 +1,4 @@
-// Orbit updates itself from the public releases repository. Orbit is not signed, so the usual macOS updater
+// Orbit updates itself from the public releases repository. Orbit has no Developer ID (it is signed ad hoc), so the usual macOS updater
 // (Squirrel) cannot be used: Orbit downloads the zip itself, checks its sha512, and a small script swaps the app
 // bundle after Orbit quits. The script also carries the install mark over to the new bundle (see install.ts),
 // or the new version would take itself for a reinstall and remove your data.
@@ -119,6 +119,13 @@ export async function checkForUpdate(): Promise<void> {
     rmSync(file, { force: true })
     const next = join(unpacked, 'Orbit.app')
     if (!looksLikeOrbit(next)) throw new Error('the release has no Orbit.app')
+    // A bundle whose signature is broken would not start once it replaces this one (macOS kills it, or calls it
+    // damaged): never swap it in.
+    try {
+      await run('/usr/bin/codesign', ['--verify', '--deep', '--strict', next])
+    } catch {
+      throw new Error('the new version is not signed properly')
+    }
     readyApp = next
     set({ status: 'ready' })
   } catch (e) {

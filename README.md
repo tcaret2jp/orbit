@@ -30,9 +30,9 @@ Biscuit のように**アプリごとにログインが分かれ**、見た目�
 
 ### 入れ直したとき
 
-Orbit.app を消して入れ直すと、前のデータ（スペース・履歴・拡張機能・各アプリのログイン）は引き継がず、まっさらで始まります。前のデータは「Orbit 以前のデータ 日時」としてゴミ箱に入ります。アカウントにログインし直せば、同期していたものは戻ります。
+Orbit.app を消して入れ直す（または dmg から手で上書きする）と、最初の起動で「前の Orbit のデータが残っています」と聞かれます。「そのまま使う」なら前のデータ（スペース・履歴・拡張機能・各アプリのログイン）を引き継ぎ、「消して始める」ならまっさらで始めて、前のデータは「Orbit 以前のデータ 日時」としてゴミ箱に入ります。アカウントにログインし直せば、同期していたものは戻ります。
 
-仕組み：Mac はアプリが消されたことを知らせないので、アプリ本体（拡張属性 `dev.tcaret2jp.orbit.install`）とデータフォルダ（`install.json`）に同じ目印を置き、起動時に本体の目印がなければ「入れ直し」とみなします。対象は `/Applications` か `~/Applications` の `Orbit.app` だけで、dmg の上から直接開いたものや `dist/` のものでは何もしません。dmg から手で上書きしても入れ直し扱いになるので、更新はアップデート機能を使ってください。
+仕組み：Mac はアプリが消されたことを知らせないので、アプリ本体（拡張属性 `dev.tcaret2jp.orbit.install`）とデータフォルダ（`install.json`）に同じ目印を置き、起動時に本体の目印がなければ「入れ直し」とみなして聞きます。対象は `/Applications` か `~/Applications` の `Orbit.app` だけで、dmg の上から直接開いたものや `dist/` のものでは何もしません。アップデート機能で入れ替えたときは目印を引き継ぐので、何も聞かれません。
 
 ## アカウントと同期の準備（初回だけ）
 
@@ -54,6 +54,16 @@ npm run release:mac                       # ビルドして orbit-releases に�
 
 GitHub で下書きを公開すると、各 Orbit が次の確認で見つけて入れ替えます。dmg は新しく入れる人向け、zip と `latest-mac.yml` は自動アップデート用です。
 
+### ほかの人の Mac に入れるとき
+
+Orbit は Apple の Developer ID を持たない ad-hoc 署名です。ダウンロードした dmg から入れると、最初の起動だけ macOS に止められます。
+
+1. dmg を開いて Orbit を「アプリケーション」へドラッグし、Orbit を開く
+2. 「“Orbit”は開いていません／Apple は検証できませんでした」と出たら「完了」
+3. システム設定 →「プライバシーとセキュリティ」の下の方にある「このまま開く」を押し、パスワードを入れる
+
+「壊れているため開けません」と出る dmg は署名が壊れています（0.1.1 まで）。新しい版の dmg を使ってください。
+
 ## 開発
 
 ```bash
@@ -61,7 +71,7 @@ npm install
 npm run dev        # 起動
 npm run typecheck
 npm test
-npm run build:mac  # Mac で dmg と zip を作る（署名なし）
+npm run build:mac  # Mac で dmg と zip を作る（ad-hoc 署名。最後に署名が正しいか確かめる）
 ```
 
 開発用の環境変数：`ORBIT_USER_DATA=<dir>` でデータの場所を変える、`ORBIT_SELFTEST=split|peek|command|newtab|ext|settings|extensions|hidden|float|search|where|narrow|launch` で起動後にその画面を開く。

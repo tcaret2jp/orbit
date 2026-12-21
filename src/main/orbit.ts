@@ -58,7 +58,8 @@ const SLEEP_CHECK_MS = 60 * 1000
 const PICKER_WIDTH = 840
 
 function rendererUrl(page: UiPage): { url?: string; file?: string } {
-  const dev = process.env.ELECTRON_RENDERER_URL
+  // Only in development: a packaged Orbit never loads its UI from a dev server left in the environment.
+  const dev = app.isPackaged ? undefined : process.env.ELECTRON_RENDERER_URL
   if (dev) return { url: `${dev}/${page}.html` }
   return { file: join(__dirname, `../renderer/${page}.html`) }
 }

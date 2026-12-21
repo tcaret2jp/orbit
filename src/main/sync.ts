@@ -191,6 +191,12 @@ async function syncHistory(t: ReturnType<typeof token>): Promise<void> {
   // Send what was visited here since last time, oldest first, in batches. The cursor only moves past a time once
   // every visit at that time is sent (two visits can share a millisecond).
   o.history.flush()
+  // The cursor never goes past this moment, taken before collecting: a visit merged from a computer whose clock
+  // runs fast would otherwise move it past visits made here meanwhile, and they would never be sent. Such visits
+  // are sent again until this clock catches up (harmless: the account keeps the later time of each page).
+  const cutoff = Date.now() - 1 // a visit in this same millisecond, after the snapshot, is still sent next time
+  // A cursor already ahead of the clock (saved by 0.1.1) may have skipped visits: send everything again, once.
+  if (shadow.historySent > cutoff) shadow.historySent = 0
   const out = o.history.since(shadow.historySent).sort((a, b) => a.at - b.at)
   for (let i = 0; i < out.length; i += HISTORY_BATCH) {
     const batch = out.slice(i, i + HISTORY_BATCH)
@@ -199,7 +205,7 @@ async function syncHistory(t: ReturnType<typeof token>): Promise<void> {
     if (!live(t) || !shadow) return
     const last = batch[batch.length - 1].at
     const following = out[i + HISTORY_BATCH]?.at
-    shadow.historySent = following === last ? last - 1 : last
+    shadow.historySent = Math.min(following === last ? last - 1 : last, cutoff)
     saveShadow()
   }
   // Take in what changed in the account since last time (by the account's own counter, so late visits arrive).
@@ -397,7 +403,10 @@ async function startSync(s: Session): Promise<void> {
   await receiveTabs().catch(fail)
   clearInterval(pollTimer)
   // Now and then, also with nothing changed here: history and tabs from elsewhere, in case Realtime missed them.
-  pollTimer = setInterval(() => void syncAll(), POLL_MS)
+  pollTimer = setInterval(() => {
+    void syncAll()
+    void receiveTabs().catch(fail)
+  }, POLL_MS)
 }
 
 function stopSync(): void {

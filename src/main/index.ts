@@ -127,7 +127,7 @@ function connectAccount(o: Orbit): void {
 if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else if (checkInstall()) {
-  // A reinstalled Orbit: the old data is going to the Trash and Orbit starts again on an empty folder.
+  // A reinstalled Orbit (or one copied over from a dmg): it asks what to do with the old data, then starts again.
   restarting = true
 } else {
   app.on('second-instance', (_e, argv) => {
@@ -193,7 +193,7 @@ function selfTest(o: Orbit): void {
       }, at)
     }
   }
-  const what = process.env.ORBIT_SELFTEST
+  const what = app.isPackaged ? undefined : process.env.ORBIT_SELFTEST
   if (!what) return
   setTimeout(() => {
     if (what === 'split') o.run({ type: 'toggleSplit' })

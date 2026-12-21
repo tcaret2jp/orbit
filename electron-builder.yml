@@ -7,6 +7,12 @@ files:
   - package.json
 mac:
   category: public.app-category.productivity
+  # Orbit has no Developer ID, so it is signed ad hoc ("-"). Left unset, electron-builder skips signing when it
+  # finds no certificate, and the app keeps only the stock Electron binary's signature, which no longer matches
+  # the renamed bundle: a Mac that downloaded it then says "Orbit is damaged and can't be opened".
+  # Ad hoc signing cannot use the hardened runtime (library validation would refuse the helpers and frameworks).
+  identity: '-'
+  hardenedRuntime: false
   # macOS lists an app as a web browser (System Settings > Desktop & Dock) only if it also opens HTML
   # documents, not just http/https links. An HTML file opened with Orbit asks which browser to use.
   extendInfo:

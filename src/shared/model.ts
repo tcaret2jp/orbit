@@ -84,15 +84,32 @@ export function normalize(raw: unknown): State {
   const base = defaultState()
   if (!raw || typeof raw !== 'object') return base
   const s = raw as Partial<State>
-  const apps = s.apps && typeof s.apps === 'object' ? s.apps : {}
+  // A file that is valid JSON but the wrong shape (by hand, or a broken write) must not stop Orbit from starting.
+  const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
+  const ids = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [])
+  const apps: State['apps'] = {}
+  const text = (v: unknown): string => (typeof v === 'string' ? v : typeof v === 'number' || typeof v === 'boolean' ? String(v) : '')
+  if (isObject(s.apps)) {
+    for (const [id, a] of Object.entries(s.apps)) {
+      // The fields the UI reads as text are text (an app named 123 would break its letter icon).
+      if (isObject(a)) apps[id] = { ...(a as unknown as State['apps'][string]), id: typeof a.id === 'string' ? a.id : id, name: text(a.name), url: text(a.url) }
+    }
+  }
   const tabs: Record<string, TempTab> = {}
-  for (const [id, t] of Object.entries(s.tabs ?? {})) if (t && (apps[t.appId] || internalPage(t.url))) tabs[id] = t
-  const spaces = Array.isArray(s.spaces) && s.spaces.length > 0 ? s.spaces : base.spaces
+  if (isObject(s.tabs)) {
+    for (const [id, t] of Object.entries(s.tabs)) {
+      if (isObject(t) && ((typeof t.appId === 'string' && apps[t.appId]) || (typeof t.url === 'string' && internalPage(t.url)))) {
+        tabs[id] = t as unknown as TempTab
+      }
+    }
+  }
+  const saved = Array.isArray(s.spaces) ? (s.spaces as unknown[]).filter((sp): sp is Space => isObject(sp) && typeof sp.id === 'string') : []
+  const spaces = saved.length > 0 ? saved : base.spaces
   const fixed = spaces.map((sp, i) => ({
     ...sp,
     color: isColor(sp.color) ? sp.color : SPACE_COLORS[i % SPACE_COLORS.length],
-    appIds: (sp.appIds ?? []).filter((id) => apps[id]),
-    tabIds: (sp.tabIds ?? []).filter((id) => tabs[id]),
+    appIds: ids(sp.appIds).filter((id) => apps[id]),
+    tabIds: ids(sp.tabIds).filter((id) => tabs[id]),
   }))
   const activeSpaceId = fixed.some((sp) => sp.id === s.activeSpaceId) ? s.activeSpaceId! : fixed[0].id
   return dropStaleRefs({
@@ -100,12 +117,12 @@ export function normalize(raw: unknown): State {
     apps,
     tabs,
     spaces: fixed,
-    favoriteIds: (s.favoriteIds ?? []).filter((id) => apps[id]),
+    favoriteIds: ids(s.favoriteIds).filter((id) => apps[id]),
     activeSpaceId,
-    activeView: s.activeView ?? {},
-    splitView: s.splitView ?? {},
+    activeView: isObject(s.activeView) ? (s.activeView as State['activeView']) : {},
+    splitView: isObject(s.splitView) ? (s.splitView as State['splitView']) : {},
     // Saved settings go through the same checks as changes from the UI.
-    settings: patchSettings(base.settings, s.settings ?? {}),
+    settings: patchSettings(base.settings, isObject(s.settings) ? s.settings : {}),
   })
 }
 

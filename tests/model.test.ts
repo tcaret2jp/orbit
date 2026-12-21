@@ -142,6 +142,34 @@ describe('normalize', () => {
   it('falls back to defaults for junk', () => {
     expect(normalize(null).spaces).toHaveLength(1)
   })
+  it('starts from a file of the wrong shape instead of throwing', () => {
+    const apps = { a: { id: 'a', name: 'A', url: 'https://a.example', icon: 'A' }, bad: 'x' }
+    const s = normalize({
+      apps,
+      tabs: { t: null, u: { id: 'u', appId: 5, url: 7 } },
+      spaces: [null, 'x', { id: 's', name: 'S', icon: 'S', color: '#fff', appIds: 'a', tabIds: [1, 'zz'] }, { name: 'no id' }],
+      favoriteIds: 'a',
+      activeView: [],
+      splitView: 'x',
+      settings: 'x',
+    })
+    expect(s.spaces.map((sp) => sp.id)).toEqual(['s'])
+    expect(s.spaces[0].appIds).toEqual([])
+    expect(s.spaces[0].tabIds).toEqual([])
+    expect(Object.keys(s.apps)).toEqual(['a'])
+    expect(s.tabs).toEqual({})
+    expect(s.favoriteIds).toEqual([])
+    expect(s.activeView).toEqual({})
+    expect(s.splitView).toEqual({})
+    expect(normalize({ spaces: [null] }).spaces).toHaveLength(1)
+  })
+  it('keeps a good file as it is', () => {
+    const good = { apps: { a: { id: 'a', name: 'A', url: 'https://a.example', icon: 'A' } }, spaces: [{ id: 's', name: 'S', icon: 'S', color: '#fff', appIds: ['a'], tabIds: [] }], favoriteIds: ['a'], activeSpaceId: 's', activeView: { s: 'a' } }
+    const s = normalize(good)
+    expect(s.spaces[0].appIds).toEqual(['a'])
+    expect(s.favoriteIds).toEqual(['a'])
+    expect(s.activeView).toEqual({ s: 'a' })
+  })
 })
 
 describe('helpers', () => {

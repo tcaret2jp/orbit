@@ -1,7 +1,7 @@
 {
   "name": "orbit",
   "productName": "Orbit",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "private": true,
   "description": "Web apps in spaces, with an Arc-style sidebar",
   "main": "./out/main/index.js",
@@ -11,7 +11,7 @@
     "preview": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
-    "build:mac": "electron-vite build && electron-builder --mac --arm64 --publish never",
+    "build:mac": "electron-vite build && electron-builder --mac --arm64 --publish never && bash scripts/check-mac-sign.sh",
     "release:mac": "bash scripts/release-mac.sh"
   },
   "dependencies": {
