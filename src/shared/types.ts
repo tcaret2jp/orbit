@@ -49,6 +49,10 @@ export interface Settings {
   sidebarHidden: boolean
   /** Look for a new version of Orbit now and then, and get it ready to install. */
   autoUpdate: boolean
+  /** Extensions (by id) shown beside the page: above Favorites in the sidebar, left of Split View in the top bar. */
+  pinnedExtensions: string[]
+  /** A playing video goes Picture-in-Picture when you leave its tab, and comes back when you return. */
+  autoPip: boolean
 }
 
 export interface State {
@@ -105,6 +109,24 @@ export interface RuntimeState {
   update?: UpdateInfo
   /** Your Orbit account and sync (set by the account feature). */
   account?: AccountInfo
+  /** The page the URL field shows, for the lock beside it and the site controls. */
+  site?: SiteInfo
+}
+
+/** The site of the focused page, for the site controls next to the URL. */
+export interface SiteInfo {
+  /** Commands that change the site carry it back, so a page that moved on meanwhile is left alone. */
+  origin: string
+  host: string
+  /** https (or Orbit's own page): the lock is closed. */
+  secure: boolean
+  /** Zoom in percent. */
+  zoom: number
+  /** Camera and microphone allowed for this site in this app (either may be allowed alone, when only it was asked for). */
+  camera: boolean
+  microphone: boolean
+  /** Both can be allowed from the site controls (https, or http on localhost). */
+  mediaAllowed: boolean
 }
 
 /** Another computer signed in to the same account, where tabs can be sent. */
@@ -159,6 +181,9 @@ export type OverlayMode =
   | { kind: 'editApp'; appId: string }
   | { kind: 'editSpace'; spaceId: string }
   | { kind: 'peek'; url: string; title?: string; rect: Rect }
+  /** The site controls next to the URL (Arc's popover). x, y: its corner below the button, in window coordinates;
+   *  align: which side of the popover lines up with x. */
+  | { kind: 'site'; x: number; y: number; align: 'left' | 'right' }
 
 export interface HistoryEntry {
   url: string

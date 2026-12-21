@@ -13,6 +13,8 @@ function Extensions() {
   const [input, setInput] = useState('')
   const snap = useOrbit()
   const version = snap?.runtime.extensionsVersion
+  const pinned = snap?.state.settings.pinnedExtensions ?? []
+  const pin = (id: string, on: boolean) => send({ type: 'settings', patch: { pinnedExtensions: on ? [...pinned, id] : pinned.filter((x) => x !== id) } })
   useEffect(() => {
     void orbit().extensions().then(setList)
   }, [version])
@@ -30,6 +32,9 @@ function Extensions() {
             <Icon name="puzzle" size={14} />
             <span>{e.name}</span>
             <small>{e.version}</small>
+            <button type="button" class={`pin-toggle ${pinned.includes(e.id) ? 'on' : ''}`} title={pinned.includes(e.id) ? 'ピン留めを外す' : 'ピン留めする'} onClick={() => pin(e.id, !pinned.includes(e.id))}>
+              <Icon name="pin" size={14} />
+            </button>
             <button type="button" onClick={() => send({ type: 'removeExtension', id: e.id })}>
               削除
             </button>
@@ -251,6 +256,13 @@ export function SettingsPanel({ state }: { state: State }) {
           <input type="range" min={SIDEBAR_MIN} max={SIDEBAR_MAX} step={10} value={s.sidebarWidth} onInput={(e) => patch({ sidebarWidth: Number((e.target as HTMLInputElement).value) })} />
         </label>
         <p class="note">スペースの色は、サイドバー下のスペースのアイコンを右クリック →「スペースを編集…」で変えられます。</p>
+      </section>
+      <section class="settings-section">
+        <h2>ピクチャ・イン・ピクチャ</h2>
+        <label class="check">
+          <input type="checkbox" checked={s.autoPip} onChange={(e) => patch({ autoPip: (e.target as HTMLInputElement).checked })} />
+          再生中の動画は、ほかのタブに移ると小窓で続ける
+        </label>
       </section>
       <DefaultBrowser />
       <Extensions />

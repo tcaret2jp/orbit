@@ -217,6 +217,16 @@ function selfTest(o: Orbit): void {
       // where: press Enter on the first search, to get to "where to open".
       if (what === 'where') setTimeout(() => void o.overlayWebContents().executeJavaScript(`document.querySelector('.command input')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`).catch(() => {}), 1600)
     }
+    if (what === 'site' || what === 'sitebar') {
+      // The site controls on the first app (ORBIT_SELFTEST_APP=n for another): from the sidebar (site) or the top bar (sitebar).
+      const id = Object.keys(o.state.apps)[Number(process.env.ORBIT_SELFTEST_APP ?? 0)]
+      if (id) o.run({ type: 'selectView', viewId: id })
+      if (what === 'sitebar') o.run({ type: 'settings', patch: { sidebarHidden: true } })
+      setTimeout(() => {
+        const sel = what === 'site' ? '.urlbar .site-controls' : '.windowbar .site-controls'
+        void o.win.webContents.executeJavaScript(`document.querySelector('${sel}')?.click()`, true).catch(() => {})
+      }, 6000)
+    }
     if (what === 'space') o.run({ type: 'openOverlay', mode: { kind: 'editSpace', spaceId: o.state.activeSpaceId } })
     if (what === 'picker' || what === 'picked') o.askWhere('https://example.com/article?id=1')
     // Press "2" in the window (the second app): it opens there and the window goes away.

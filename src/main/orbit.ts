@@ -4,12 +4,12 @@ import type { MenuItemConstructorOptions } from 'electron'
 import { join } from 'node:path'
 import { execFile } from 'node:child_process'
 import { CH, type Command, type InitPayload } from '../shared/ipc'
-import type { Device, OpenTarget, OverlayMode, Rect, RuntimeState, State, ViewInfo } from '../shared/types'
+import type { Device, OpenTarget, OverlayMode, Rect, RuntimeState, SiteInfo, State, ViewInfo } from '../shared/types'
 import * as M from '../shared/model'
 import { commandFor } from '../shared/actions'
 import { decideOpen, isAwayFromHome, shouldGoHome, suggest, unreadFromTitle } from '../shared/logic'
 import { HistoryFile, StateFile } from './files'
-import { grantedFor, preparePartition, revokeFor } from './permissions'
+import { canGrant, grantFor, grantedFor, preparePartition, revokeFor } from './permissions'
 import { noteLaunch } from './launchlog'
 import { browserTargets, isDefaultBrowser, isHtmlFile, makeDefaultBrowser, openBrowserSettings, openInBrowser } from './browsers'
 
@@ -44,6 +44,31 @@ function trafficLights(sidebarHidden: boolean): { x: number; y: number } {
 }
 
 type UiPage = 'index' | 'overlay' | 'settings' | 'picker'
+
+/** Auto Picture-in-Picture runs in its own JavaScript world: the page shares the DOM but cannot replace the
+ *  functions used here, so the user gesture Orbit lends to start Picture-in-Picture is not the page's to use. */
+const PIP_WORLD = 1001
+/** Picture-in-Picture for the playing video (with sound). The request is remembered at once, so coming back before it
+ *  finishes still closes it; closing it yourself forgets it, so a Picture-in-Picture you open later is left alone. */
+const PIP_ENTER = `(() => {
+  if (document.pictureInPictureElement || !document.pictureInPictureEnabled) return false
+  const v = [...document.querySelectorAll('video')].find((v) => !v.paused && !v.ended && !v.muted && v.readyState > 2 && !v.disablePictureInPicture)
+  if (!v) return false
+  const own = { v, back: false }
+  window.orbitPip = own
+  v.addEventListener('leavepictureinpicture', () => { if (window.orbitPip === own) delete window.orbitPip }, { once: true })
+  v.requestPictureInPicture()
+    .then(() => { if (own.back) document.exitPictureInPicture().catch(() => {}) })
+    .catch(() => { if (window.orbitPip === own) delete window.orbitPip })
+  return true
+})()`
+const PIP_EXIT = `(() => {
+  const own = window.orbitPip
+  if (!own) return
+  delete window.orbitPip
+  own.back = true
+  if (document.pictureInPictureElement === own.v) document.exitPictureInPicture().catch(() => {})
+})()`
 
 /** Background apps start one after another, this long apart at the least (and after the page on screen). */
 const WARM_GAP_MS = 600
@@ -867,6 +892,7 @@ export class Orbit {
     if (!view) return
     this.win.contentView.removeChildView(view)
     this.views.delete(viewId)
+    this.pipViews.delete(viewId)
     this.info.delete(viewId)
     this.homeLanding.delete(viewId)
     this.homeLoading.delete(viewId)
@@ -878,12 +904,39 @@ export class Orbit {
   }
 
   private lastOnScreen: string | undefined
+  private onScreen: string[] = []
+  /** Pages whose video Orbit put in Picture-in-Picture. */
+  private readonly pipViews = new Set<string>()
+
+  /** Arc's automatic Picture-in-Picture: a video playing in a page you leave goes on in a small window,
+   *  and the window Orbit opened goes away when you come back. Off in the settings (or the site controls). */
+  private autoPip(visible: string[]): void {
+    const leaving = this.onScreen.filter((id) => !visible.includes(id))
+    const coming = visible.filter((id) => !this.onScreen.includes(id))
+    this.onScreen = visible
+    const run = (id: string, code: string, gesture: boolean) => {
+      const wc = this.views.get(id)?.webContents
+      if (!wc || wc.isDestroyed() || !/^https?:/.test(wc.getURL())) return Promise.resolve(false)
+      return wc.executeJavaScriptInIsolatedWorld(PIP_WORLD, [{ code }], gesture).then((r) => r === true, () => false)
+    }
+    // Only Picture-in-Picture needs a user gesture; closing it again needs none, and only pages Orbit put there are asked.
+    // A page is noted as soon as it is asked, so coming back before Picture-in-Picture has started still closes it.
+    if (this.state.settings.autoPip)
+      for (const id of leaving) {
+        this.pipViews.add(id)
+        void run(id, PIP_ENTER, true).then((started) => {
+          if (!started && !this.onScreen.includes(id)) this.pipViews.delete(id)
+        })
+      }
+    for (const id of coming) if (this.pipViews.delete(id)) void run(id, PIP_EXIT, false)
+  }
 
   /** Put the right views in the window. */
   show(): void {
     const current = M.currentView(this.state)
     const split = this.state.splitView[this.state.activeSpaceId]
     const visible = this.home || this.launching ? [] : [current, split && split !== current ? split : undefined].filter((x): x is string => !!x)
+    this.autoPip(visible)
     for (const [id, view] of this.views) if (!visible.includes(id)) this.win.contentView.removeChildView(view)
     for (const id of visible) {
       const view = this.ensureView(id)
@@ -1077,6 +1130,7 @@ export class Orbit {
       floating: this.floating,
       windowWidth: this.win.isDestroyed() ? 0 : this.win.getContentSize()[0],
       defaultBrowser: isDefaultBrowser(),
+      site: this.siteInfo(),
       ...Object.assign({}, ...this.runtimeExtras.map((f) => f())),
     }
   }
@@ -1361,8 +1415,32 @@ export class Orbit {
         if (url) clipboard.writeText(url)
         break
       }
-      case 'siteMenu':
-        this.siteMenu(cmd.x, cmd.y)
+      case 'siteControls':
+        if (!this.siteTarget()) break
+        this.openOverlay({ kind: 'site', x: cmd.x, y: cmd.y, align: cmd.align })
+        // Camera and microphone may have been allowed (or the zoom changed) since the UI last heard.
+        this.refreshRuntime()
+        break
+      case 'siteZoom': {
+        const t = this.siteTarget()
+        if (!t || t.origin !== cmd.origin) break
+        const f = cmd.step === 0 ? 1 : t.wc.getZoomFactor() + cmd.step * 0.1
+        t.wc.setZoomFactor(Math.min(3, Math.max(0.3, Math.round(f * 10) / 10)))
+        this.refreshRuntime()
+        break
+      }
+      case 'siteMedia': {
+        // The popover showed one site; if the page has gone elsewhere since, allow nothing there.
+        const t = this.siteTarget()
+        if (!t || t.origin !== cmd.origin) break
+        if (cmd.allow) grantFor(t.partition, t.url)
+        else revokeFor(t.partition, t.url)
+        this.refreshRuntime()
+        break
+      }
+      case 'clearSiteData':
+        this.closeOverlay()
+        this.clearSiteData()
         break
       case 'emojiPanel':
         if (app.isEmojiPanelSupported()) app.showEmojiPanel()
@@ -1528,68 +1606,67 @@ export class Orbit {
     if (items.length) Menu.buildFromTemplate(items).popup({ window: this.win })
   }
 
-  /** Arc's site controls (the button next to 🔗): zoom, camera and microphone, the site's data. */
-  private siteMenu(x: number, y: number): void {
+  /** The focused page, when it is a web page: what the site controls act on. */
+  private siteTarget(): { wc: WebContents; appId: string; partition: string; url: string; origin: string; host: string } | undefined {
     const id = this.activeViewId()
     const wc = id ? this.views.get(id)?.webContents : undefined
     const appId = id ? M.appIdOfView(this.state, id) : undefined
-    const url = wc?.getURL() ?? ''
-    let origin = ''
+    if (!wc || wc.isDestroyed() || !appId) return undefined
+    const url = wc.getURL()
     try {
-      origin = /^https?:$/.test(new URL(url).protocol) ? new URL(url).origin : ''
-    } catch {}
-    if (!wc || !appId || !origin) return
-    const host = new URL(origin).host
-    const zoom = Math.round(wc.getZoomFactor() * 100)
-    const setZoom = (f: number) => wc.setZoomFactor(Math.min(3, Math.max(0.3, Math.round(f * 10) / 10)))
-    const partition = M.partitionOf(appId)
-    const media = grantedFor(partition, url)
-    const mediaLabel = media.length === 2 ? 'カメラとマイク' : media[0] === 'camera' ? 'カメラ' : 'マイク'
-    const items: MenuItemConstructorOptions[] = [
-      { label: host, enabled: false },
-      { type: 'separator' },
-      { label: `表示の大きさ：${zoom}%`, enabled: false },
-      { label: '拡大', click: () => setZoom(wc.getZoomFactor() + 0.1) },
-      { label: '縮小', click: () => setZoom(wc.getZoomFactor() - 0.1) },
-      { label: '実際のサイズ', enabled: zoom !== 100, click: () => wc.setZoomFactor(1) },
-      { type: 'separator' },
-      media.length
-        ? { label: `${mediaLabel}の許可を取り消す`, click: () => revokeFor(partition, url) }
-        : { label: 'カメラ・マイク：使うときに聞きます', enabled: false },
-      {
-        label: 'このサイトのデータを消す…',
-        click: () => {
-          // Signs you out of this site in this app, so ask first.
-          void dialog
-            .showMessageBox(this.win, {
-              type: 'warning',
-              buttons: ['消す', 'キャンセル'],
-              defaultId: 1,
-              cancelId: 1,
-              message: `${host} のデータを消しますか？`,
-              detail: `${this.state.apps[appId]?.name ?? 'このアプリ'} で保存された ${host} の Cookie とサイトデータを消します。このサイトからはログアウトします。`,
-            })
-            .then(async ({ response }) => {
-              if (response !== 0 || wc.isDestroyed()) return
-              const ses = session.fromPartition(partition)
-              await ses.clearStorageData({ origin })
-              // Cookies for a parent domain (.example.com) are sent to this site too but are not under its origin.
-              const bare = new URL(origin).hostname
-              for (const c of await ses.cookies.get({})) {
-                const d = (c.domain ?? '').replace(/^\./, '')
-                if (!d || (bare !== d && !bare.endsWith(`.${d}`))) continue
-                const scheme = c.secure ? 'https' : 'http'
-                await ses.cookies.remove(`${scheme}://${d}${c.path ?? '/'}`, c.name).catch(() => {})
-              }
-              revokeFor(partition, url)
-              wc.reload()
-            })
-        },
-      },
-      { type: 'separator' },
-      { label: '拡張機能を管理…', click: () => this.openSettings('extensions') },
-    ]
-    Menu.buildFromTemplate(items).popup({ window: this.win, x: Math.round(x), y: Math.round(y) })
+      const u = new URL(url)
+      if (!/^https?:$/.test(u.protocol)) return undefined
+      return { wc, appId, partition: M.partitionOf(appId), url, origin: u.origin, host: u.host }
+    } catch {
+      return undefined
+    }
+  }
+
+  private siteInfo(): SiteInfo | undefined {
+    const t = this.siteTarget()
+    if (!t) return undefined
+    const media = grantedFor(t.partition, t.url)
+    return {
+      origin: t.origin,
+      host: t.host,
+      secure: t.url.startsWith('https:'),
+      zoom: Math.round(t.wc.getZoomFactor() * 100),
+      camera: media.includes('camera'),
+      microphone: media.includes('microphone'),
+      mediaAllowed: canGrant(t.url),
+    }
+  }
+
+  /** Forget the focused site's cookies and data in its app. It signs you out there, so ask first. */
+  private clearSiteData(): void {
+    const t = this.siteTarget()
+    if (!t) return
+    const { wc, appId, partition, url, origin, host } = t
+    void dialog
+      .showMessageBox(this.win, {
+        type: 'warning',
+        buttons: ['消す', 'キャンセル'],
+        defaultId: 1,
+        cancelId: 1,
+        message: `${host} のデータを消しますか？`,
+        detail: `${this.state.apps[appId]?.name ?? 'このアプリ'} で保存された ${host} の Cookie とサイトデータを消します。このサイトからはログアウトします。`,
+      })
+      .then(async ({ response }) => {
+        if (response !== 0 || wc.isDestroyed()) return
+        const ses = session.fromPartition(partition)
+        await ses.clearStorageData({ origin })
+        // Cookies for a parent domain (.example.com) are sent to this site too but are not under its origin.
+        const bare = new URL(origin).hostname
+        for (const c of await ses.cookies.get({})) {
+          const d = (c.domain ?? '').replace(/^\./, '')
+          if (!d || (bare !== d && !bare.endsWith(`.${d}`))) continue
+          const scheme = c.secure ? 'https' : 'http'
+          await ses.cookies.remove(`${scheme}://${d}${c.path ?? '/'}`, c.name).catch(() => {})
+        }
+        revokeFor(partition, url)
+        wc.reload()
+        this.refreshRuntime()
+      })
   }
 
   /** Extra right-click items from features such as extensions. */

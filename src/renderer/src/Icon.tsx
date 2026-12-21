@@ -14,6 +14,14 @@ const PATHS: Record<string, string> = {
   arrow: 'M5 12h14M13 6l6 6-6 6',
   expand: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5',
   split: 'M4 5h16v14H4zM12 5v14',
+  share: 'M12 15V4M8 8l4-4 4 4M6 12v6a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2v-6',
+  check: 'M5 12.5l4.5 4.5L19 7.5',
+  pip: 'M4 6h16v12H4zM12 12h6v4h-6z',
+  camera: 'M4 8h11v9H4zM15 11l5-3v9l-5-3',
+  minus: 'M6 12h12',
+  dots: 'M5 12a1 1 0 1 0 2 0 1 1 0 1 0-2 0zM11 12a1 1 0 1 0 2 0 1 1 0 1 0-2 0zM17 12a1 1 0 1 0 2 0 1 1 0 1 0-2 0z',
+  trash: 'M5 7h14M10 7V5h4v2M7 7l1 13h8l1-13',
+  pin: 'M9 4h6l-1 6 3 3H7l3-3zM12 13v7',
   gear: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8',
   link: 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1',
   controls: 'M7 4h10a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3zM8 9.5h4M15 9.5h1M8 14.5h1M12 14.5h4M13.5 8v3M10.5 13v3',
@@ -39,5 +47,15 @@ export function Favicon({ src, label, size = 16 }: { src?: string; label: string
     <span class="favicon letter" style={{ width: `${size}px`, height: `${size}px`, fontSize: `${Math.round(size * 0.62)}px` }}>
       {label.trim().charAt(0).toUpperCase() || '·'}
     </span>
+  )
+}
+
+/** The lock just left of the URL: closed for https, open for http. Solid, so it reads at a glance. */
+export function LockIcon({ secure, size = 14 }: { secure: boolean; size?: number }) {
+  return (
+    <svg class={`lock ${secure ? 'secure' : 'insecure'}`} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true">
+      <path d={secure ? 'M7.5 11V8a4.5 4.5 0 0 1 9 0v3' : 'M7.5 11V8a4.5 4.5 0 0 1 8.7-1.6'} />
+      <rect x="5" y="10.5" width="14" height="10" rx="2.2" fill="currentColor" stroke="none" />
+    </svg>
   )
 }

@@ -34,7 +34,7 @@ export function defaultState(): State {
     activeSpaceId: space.id,
     activeView: {},
     splitView: {},
-    settings: { badgeStyle: 'dot', muteAll: false, sidebarWidth: 240, sidebarHidden: false, autoUpdate: true },
+    settings: { badgeStyle: 'dot', muteAll: false, sidebarWidth: 240, sidebarHidden: false, autoUpdate: true, pinnedExtensions: [], autoPip: true },
   }
 }
 
@@ -73,6 +73,10 @@ export function patchSettings(current: Settings, patch: Partial<Settings>): Sett
   if (typeof patch.muteAll === 'boolean') next.muteAll = patch.muteAll
   if (typeof patch.sidebarHidden === 'boolean') next.sidebarHidden = patch.sidebarHidden
   if (typeof patch.autoUpdate === 'boolean') next.autoUpdate = patch.autoUpdate
+  if (typeof patch.autoPip === 'boolean') next.autoPip = patch.autoPip
+  if (Array.isArray(patch.pinnedExtensions)) {
+    next.pinnedExtensions = [...new Set(patch.pinnedExtensions.filter((id): id is string => typeof id === 'string' && /^[a-p]{32}$/.test(id)))]
+  }
   if (typeof patch.sidebarWidth === 'number' && Number.isFinite(patch.sidebarWidth)) {
     next.sidebarWidth = Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, Math.round(patch.sidebarWidth)))
   }

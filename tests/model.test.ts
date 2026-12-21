@@ -239,7 +239,24 @@ describe('settings', () => {
 
   it('drops the old theme and toolbar settings from a saved state', () => {
     const saved = { ...M.defaultState(), settings: { ...M.defaultState().settings, theme: 'cosmos', topBar: false } }
-    expect(Object.keys(M.normalize(saved).settings).sort()).toEqual(['autoUpdate', 'badgeStyle', 'muteAll', 'sidebarHidden', 'sidebarWidth'])
+    expect(Object.keys(M.normalize(saved).settings).sort()).toEqual(['autoPip', 'autoUpdate', 'badgeStyle', 'muteAll', 'pinnedExtensions', 'sidebarHidden', 'sidebarWidth'])
+  })
+
+  it('pins only extension ids, once each, in order', () => {
+    const s = M.defaultState().settings
+    const a = 'a'.repeat(32)
+    const b = 'ddkjiahejlhfcafbddmgiahcphecmpfh'
+    const pinned = [b, a, b, 'not-an-id', 3] as unknown as string[]
+    expect(M.patchSettings(s, { pinnedExtensions: pinned }).pinnedExtensions).toEqual([b, a])
+    expect(M.patchSettings(s, { pinnedExtensions: 'x' as unknown as string[] }).pinnedExtensions).toEqual([])
+  })
+
+  it('starts with nothing pinned and Picture-in-Picture on, also for a state saved before them', () => {
+    const old = { ...M.defaultState(), settings: { badgeStyle: 'dot', muteAll: false, sidebarWidth: 240, sidebarHidden: false, autoUpdate: true } }
+    const s = M.normalize(old).settings
+    expect(s.pinnedExtensions).toEqual([])
+    expect(s.autoPip).toBe(true)
+    expect(M.patchSettings(s, { autoPip: false }).autoPip).toBe(false)
   })
 
   it('shrinks the sidebar in a narrow window but keeps the saved width', () => {

@@ -5,7 +5,8 @@ import type { Command } from '../../shared/ipc'
 import type { BrowserTarget, OpenTarget, OverlayMode, State, Suggestion } from '../../shared/types'
 import { activeSpace, appIdOfView, currentView, internalPage, isColor, isWebUrl, normalizeUrl, SPACE_COLORS, viewsInSpace } from '../../shared/model'
 import { completionFor, looksLikeUrl, searchUrl, SEARCH_ENGINES } from '../../shared/logic'
-import { Favicon, Icon } from './Icon'
+import { Favicon, Icon, LockIcon } from './Icon'
+import { ActionButton, useActions } from './Extensions'
 import { devicePlaces, orbitPlaces, type Place } from './places'
 import { orbit, useOrbit, type Snapshot } from './store'
 import './styles.css'
@@ -471,6 +472,131 @@ function PeekFrame({ mode }: { mode: Extract<OverlayMode, { kind: 'peek' }> }) {
   )
 }
 
+/** Arc's site controls: share, extensions, Picture-in-Picture, camera and microphone, zoom; rarer actions behind "…".
+ *  The same popover from the sidebar and the top bar, and the same settings as the settings page. */
+function SitePopover({ snap, mode }: { snap: Snapshot; mode: Extract<OverlayMode, { kind: 'site' }> }) {
+  const site = snap.runtime.site
+  const s = snap.state.settings
+  const { actions, partition, tab } = useActions(snap)
+  const [copied, setCopied] = useState(false)
+  const [more, setMore] = useState(false)
+  useEffect(() => {
+    if (!copied) return
+    const t = setTimeout(() => setCopied(false), 1400)
+    return () => clearTimeout(t)
+  }, [copied])
+  // The page went away (or is not a web page any more): nothing to set. The site info may arrive just after
+  // the popover opens, so only a site that was there and is gone closes it.
+  // A page that moves to another site closes it too: what it shows (and would allow) was for the first one.
+  const first = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    if (site && !first.current) first.current = site.origin
+    else if (first.current && site?.origin !== first.current) close()
+  }, [site?.origin])
+  if (!site) return null
+  const origin = site.origin
+  // Both allowed: on. Only one (a site that asked for just the microphone, say): half on, and a click takes it back.
+  const media = site.camera && site.microphone ? 'on' : site.camera || site.microphone ? 'some' : ''
+  const left = mode.align === 'left'
+  const place = left ? { left: `${mode.x}px` } : { right: `${Math.max(8, window.innerWidth - mode.x)}px` }
+  return (
+    <div class="backdrop site" onMouseDown={(e) => e.target === e.currentTarget && close()}>
+      <div class="site-popover" style={{ top: `${mode.y}px`, maxHeight: `calc(100vh - ${mode.y + 8}px)`, ...place }}>
+        <button
+          class={`share ${copied ? 'done' : ''}`}
+          onClick={() => {
+            send({ type: 'copyUrl' })
+            setCopied(true)
+          }}
+        >
+          <Icon name={copied ? 'check' : 'share'} size={16} />
+          {copied ? 'Copied' : 'Share URL'}
+        </button>
+        <div
+          class="ext-band"
+          onContextMenuCapture={(e) => {
+            const id = (e.target as HTMLElement).closest('button')?.id
+            if (!id) return
+            e.preventDefault()
+            e.stopPropagation()
+            send({ type: 'extensionMenu', id })
+          }}
+        >
+          <div class="ext-label">Extensions</div>
+          <div class="ext-tiles">
+            {partition &&
+              tab !== undefined &&
+              actions.map((a) => (
+                <span key={a.id} class={`ext-tile ${s.pinnedExtensions.includes(a.id) ? 'pinned' : ''}`}>
+                  <ActionButton id={a.id} partition={partition} tab={tab} alignment={left ? 'bottom right' : 'bottom left'} onRun={close} />
+                  <span class="ext-pin">
+                    <Icon name="pin" size={10} />
+                  </span>
+                </span>
+              ))}
+            <button class="ext-add" title="ウェブストアで探す" onClick={() => send({ type: 'openWebStore' })}>
+              <Icon name="plus" size={18} />
+            </button>
+          </div>
+        </div>
+        <div class="site-row">
+          <Icon name="pip" size={15} />
+          <span class="grow">ピクチャ・イン・ピクチャ</span>
+          <button class={`switch ${s.autoPip ? 'on' : ''}`} role="switch" aria-checked={s.autoPip} onClick={() => send({ type: 'settings', patch: { autoPip: !s.autoPip } })} />
+        </div>
+        <div class="site-row">
+          <Icon name="camera" size={15} />
+          <span class="grow">カメラとマイク</span>
+          <button
+            class={`switch ${media}`}
+            role="switch"
+            aria-checked={media === 'on' ? true : media === 'some' ? 'mixed' : false}
+            disabled={!media && !site.mediaAllowed}
+            onClick={() => send({ type: 'siteMedia', origin, allow: !media })}
+          />
+        </div>
+        <div class="site-row">
+          <Icon name="search" size={15} />
+          <span class="grow">表示の大きさ</span>
+          <span class="zoom">
+            <button onClick={() => send({ type: 'siteZoom', origin, step: -1 })}>
+              <Icon name="minus" size={14} />
+            </button>
+            <button class={`zoom-value ${site.zoom !== 100 ? 'changed' : ''}`} title="100% に戻す" onClick={() => send({ type: 'siteZoom', origin, step: 0 })}>
+              {site.zoom}%
+            </button>
+            <button onClick={() => send({ type: 'siteZoom', origin, step: 1 })}>
+              <Icon name="plus" size={14} />
+            </button>
+          </span>
+        </div>
+        {more && (
+          <div class="site-more">
+            <button class="danger" onClick={() => send({ type: 'clearSiteData' })}>
+              <Icon name="trash" size={15} />
+              このサイトのデータを消す…
+            </button>
+            <button onClick={() => send({ type: 'openSettings', page: 'extensions' })}>
+              <Icon name="puzzle" size={15} />
+              拡張機能を管理…
+            </button>
+          </div>
+        )}
+        <div class="site-foot">
+          <span class={`secure-badge ${site.secure ? '' : 'warn'}`}>
+            <LockIcon secure={site.secure} size={13} />
+            {site.secure ? 'Secure' : 'Not secure'}
+          </span>
+          <span class="grow" />
+          <button class={`more ${more ? 'open' : ''}`} onClick={() => setMore(!more)}>
+            <Icon name="dots" size={18} />
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 function Overlay() {
   const snap = useOrbit()
   if (!snap) return null
@@ -488,6 +614,8 @@ function Overlay() {
       return <SpaceDialog key={mode.spaceId} state={snap.state} spaceId={mode.spaceId} platform={snap.runtime.platform} />
     case 'peek':
       return <PeekFrame mode={mode} />
+    case 'site':
+      return <SitePopover snap={snap} mode={mode} />
     default:
       return null
   }

@@ -32,7 +32,7 @@ button { font: inherit; color: inherit; }
 /* Toolbar across the top of the window (Arc's "show toolbar"). */
 /* Three columns, the sides always as wide as each other, so the URL sits in the middle of the window. */
 .windowbar { flex: none; height: 40px; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: 0 8px; -webkit-app-region: drag; }
-.windowbar button, .windowbar browser-action-list { -webkit-app-region: no-drag; }
+.windowbar button { -webkit-app-region: no-drag; }
 .windowbar-left { display: flex; align-items: center; gap: 2px; padding-right: 8px; }
 .windowbar.mac .windowbar-left { padding-left: 72px; }
 .windowbar-center { min-width: 0; max-width: 520px; display: flex; align-items: center; justify-content: center; gap: 4px; }
@@ -54,9 +54,19 @@ button.icon.small { width: 22px; height: 22px; }
 .urlbar button.icon:hover:not(:disabled) { opacity: 1; background: rgba(255, 255, 255, 0.4); }
 .urlbar button.icon:disabled { opacity: 0.3; }
 body.dark .urlbar button.icon:hover:not(:disabled) { background: rgba(0, 0, 0, 0.18); }
-browser-action-list.extensions { display: flex; gap: 2px; -webkit-app-region: no-drag; }
-browser-action-list.extensions::part(action) { width: 26px; height: 26px; border-radius: 6px; background-color: transparent; }
-browser-action-list.extensions::part(action):hover { background-color: var(--hover); }
+/* The lock just left of the URL: grey and closed for https, orange and open for http. */
+.url svg.lock { flex: none; color: var(--ink-soft); }
+.url svg.lock.insecure { color: #c4651e; }
+/* Extension buttons (electron-chrome-extensions puts the icon in as a background image). */
+button.ext-action { position: relative; flex: none; width: 28px; height: 28px; padding: 0; border: none; border-radius: 7px; background-color: transparent; background-position: center; background-repeat: no-repeat; background-size: 18px; -webkit-app-region: no-drag; }
+button.ext-action:hover { background-color: var(--hover); }
+button.ext-action.no-icon::after { content: attr(data-letter); position: absolute; inset: 5px; border-radius: 4px; background: #757575; color: #fff; font-size: 10px; text-transform: uppercase; display: flex; align-items: center; justify-content: center; }
+button.ext-action .badge { position: absolute; right: 0; bottom: 1px; max-width: 100%; height: 12px; padding: 0 2px; border-radius: 3px; font-size: 9px; line-height: 12px; overflow: hidden; white-space: nowrap; pointer-events: none; }
+/* Pinned extensions: a row above Favorites in the sidebar, beside Split View in the top bar. */
+.pinned-extensions { flex: none; display: flex; align-items: center; align-content: flex-start; gap: 2px; flex-wrap: wrap; }
+.pinned-extensions.in-sidebar { padding: 0 2px; margin: -4px 0 -6px; }
+.pinned-extensions.in-sidebar button.ext-action:hover { background-color: rgba(255, 255, 255, 0.45); }
+.pinned-extensions.in-topbar { flex-wrap: nowrap; -webkit-app-region: no-drag; }
 .spinner { width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid var(--ink-soft); border-top-color: transparent; animation: spin 0.8s linear infinite; flex: none; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
@@ -126,6 +136,49 @@ body.dark .pin-box[data-over] { border-color: rgba(255, 255, 255, 0.7); backgrou
 /* ---------- overlay ---------- */
 .backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.22); display: flex; justify-content: center; align-items: flex-start; padding-top: 14vh; animation: fade 0.12s ease-out; }
 .backdrop.peek { padding: 0; }
+/* ---------- site controls (Arc's popover under the button next to the URL) ---------- */
+.backdrop.site { padding: 0; background: transparent; animation: none; display: block; }
+.site-popover { position: absolute; overflow-y: auto; width: 272px; max-width: calc(100vw - 16px); background: #fff; color: var(--ink); border-radius: 12px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18), 0 0 0 0.5px rgba(0, 0, 0, 0.12); padding: 10px; display: flex; flex-direction: column; gap: 8px; animation: pop-in 0.14s ease-out; }
+@keyframes pop-in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+.site-popover .grow { flex: 1; }
+.site-popover .share { height: 36px; border: 1px solid rgba(31, 42, 48, 0.1); border-radius: 8px; background: #fff; display: flex; align-items: center; justify-content: center; gap: 8px; font-size: 14px; font-weight: 500; }
+.site-popover .share:hover { background: #f6f7f8; }
+.site-popover .share.done { color: #1d7a46; }
+/* Arc: a grey band edge to edge, a small label, square tiles, a pin hanging off the corner of pinned ones. */
+.ext-band { margin: 2px -10px 0; background: #f5f5f6; border-top: 1px solid rgba(0, 0, 0, 0.05); border-bottom: 1px solid rgba(0, 0, 0, 0.05); padding: 8px 14px 12px; display: flex; flex-direction: column; gap: 9px; }
+.ext-label { font-size: 11px; font-weight: 500; color: rgba(31, 42, 48, 0.5); }
+.ext-tiles { display: flex; align-items: center; gap: 14px 24px; flex-wrap: wrap; }
+.ext-tile { position: relative; display: flex; }
+.ext-tile button.ext-action { width: 32px; height: 32px; background-color: #e8e8ea; }
+.ext-tile button.ext-action:hover { background-color: #dcdcdf; }
+.ext-pin { position: absolute; right: -5px; bottom: -5px; width: 15px; height: 15px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.18), 0 1px 2px rgba(0, 0, 0, 0.12); display: none; align-items: center; justify-content: center; color: #555; pointer-events: none; }
+.ext-tile.pinned .ext-pin { display: flex; }
+.ext-add { width: 24px; height: 32px; border: none; border-radius: 7px; background: transparent; color: rgba(31, 42, 48, 0.75); display: flex; align-items: center; justify-content: center; }
+.ext-add:hover { background: #e8e8ea; }
+.site-row { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 4px 0 6px; font-size: 13.5px; white-space: nowrap; }
+.site-row > svg { color: var(--ink-soft); flex: none; }
+.switch { position: relative; flex: none; width: 36px; height: 21px; border: none; border-radius: 11px; background: #cfd4d8; transition: background 0.15s; }
+.switch::after { content: ''; position: absolute; left: 2px; top: 2px; width: 17px; height: 17px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25); transition: transform 0.15s; }
+.switch.on { background: #0b63c5; }
+.switch.on::after { transform: translateX(15px); }
+.switch.some { background: #8fb4e0; }
+.switch.some::after { transform: translateX(7.5px); }
+.switch:disabled { opacity: 0.4; }
+.zoom { display: flex; align-items: center; gap: 4px; }
+.zoom button { width: 26px; height: 26px; border: none; border-radius: 6px; background: #f4f5f6; display: flex; align-items: center; justify-content: center; }
+.zoom button:hover { background: #e8eaec; }
+.zoom button.zoom-value { width: auto; min-width: 44px; background: transparent; font-size: 13px; font-variant-numeric: tabular-nums; }
+.zoom button.zoom-value.changed { color: #0b63c5; font-weight: 600; }
+.site-more { display: flex; flex-direction: column; gap: 2px; }
+.site-more button { height: 32px; padding: 0 8px; border: none; border-radius: 7px; background: transparent; display: flex; align-items: center; gap: 9px; font-size: 13.5px; text-align: left; }
+.site-more button:hover { background: #f4f5f6; }
+.site-more button svg { color: var(--ink-soft); }
+.site-more button.danger, .site-more button.danger svg { color: #c0392b; }
+.site-foot { border-top: 1px solid rgba(31, 42, 48, 0.1); padding-top: 8px; display: flex; align-items: center; gap: 6px; }
+.secure-badge { height: 28px; padding: 0 10px; border-radius: 7px; background: #f4f5f6; display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--ink-soft); }
+.secure-badge.warn { color: #b4541a; background: #fdf1e8; }
+.site-foot .more { width: 30px; height: 28px; border: none; border-radius: 7px; background: transparent; display: flex; align-items: center; justify-content: center; }
+.site-foot .more:hover, .site-foot .more.open { background: #f4f5f6; }
 /* The command bar sits in the middle of the window; the slot keeps its top still while results change. */
 .backdrop.palette { align-items: center; padding-top: 0; }
 .palette-slot { height: min(460px, 86vh); display: flex; align-items: flex-start; justify-content: center; }
@@ -401,17 +454,15 @@ body.float { background: transparent !important; }
 .sidebar > * { min-width: 0; }
 .topbar, .urlbar, .space-name, .row { min-width: 0; overflow: hidden; }
 .topbar > *, .urlbar > button.icon { flex: none; }
-.urlbar browser-action-list.extensions { flex: 0 1 auto; min-width: 0; overflow: hidden; }
 .spacebar { min-width: 0; overflow: hidden; max-height: 68px; }
 .windowbar { min-width: 0; overflow: hidden; container-type: inline-size; container-name: windowbar; }
 /* The sides never shrink below their buttons (the centre gives way first), so nothing is cut off in a narrow window. */
 .windowbar-left, .windowbar-right { min-width: max-content; }
 .windowbar-center { overflow: hidden; }
 .windowbar-center > button.icon { flex: none; }
-.windowbar-center browser-action-list.extensions { flex: 0 1 auto; min-width: 0; overflow: hidden; }
 @container windowbar (max-width: 560px) {
   .windowbar .reload-button { display: none; }
-  .windowbar-center browser-action-list.extensions { display: none; }
+  .windowbar .pinned-extensions { display: none; }
 }
 @container windowbar (max-width: 420px) {
   .windowbar .split-button, .windowbar .copy-url, .windowbar .site-controls { display: none; }
@@ -482,3 +533,8 @@ body.picker-body { margin: 0; background: #f4f4f8; overflow: hidden; font-family
 .update-note:hover { background: rgba(0, 0, 0, 0.14); }
 body.dark .update-note { background: rgba(255, 255, 255, 0.14); }
 .device-glyph { width: 16px; text-align: center; font-size: 13px; }
+
+/* Settings: pin an extension (the same pin as in the site controls). */
+.ext-row .pin-toggle { margin-left: auto; padding: 0; border: none; background: transparent; width: 26px; height: 24px; border-radius: 6px; display: flex; align-items: center; justify-content: center; color: var(--ink-soft); opacity: 0.45; }
+.ext-row .pin-toggle.on { opacity: 1; color: var(--ink); background: rgba(31, 42, 48, 0.08); }
+.ext-row .pin-toggle + button { margin-left: 0; }

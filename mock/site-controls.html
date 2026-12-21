@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>Orbit mock: サイト設定のポップオーバー</title>
+<style>
+:root {
+  --ink: #1f2a30;
+  --ink-soft: rgba(31, 42, 48, 0.6);
+  --line: rgba(31, 42, 48, 0.1);
+  --glass: rgba(255, 255, 255, 0.38);
+  --glass-strong: rgba(255, 255, 255, 0.86);
+  --accent: #0b63c5;
+  font-family: -apple-system, BlinkMacSystemFont, 'Hiragino Sans', 'Noto Sans JP', system-ui, sans-serif;
+  font-size: 13px;
+  color: var(--ink);
+}
+* { box-sizing: border-box; }
+body { margin: 0; padding: 32px; background: #2a2a33; display: flex; flex-direction: column; gap: 20px; }
+h1 { margin: 0; color: #fff; font-size: 16px; font-weight: 600; }
+.cases { display: flex; gap: 36px; flex-wrap: wrap; align-items: flex-start; }
+.case { display: flex; flex-direction: column; gap: 10px; }
+.case > p { margin: 0; color: rgba(255, 255, 255, 0.75); font-size: 12px; }
+svg { display: block; }
+
+/* ---------- window frames ---------- */
+.win { position: relative; height: 520px; border-radius: 12px; background: #dcd6f7; box-shadow: 0 18px 40px rgba(0, 0, 0, 0.35); display: flex; }
+.win.side { width: 560px; padding: 10px; gap: 10px; }
+.win.top { width: 620px; flex-direction: column; }
+.sidebar { width: 240px; display: flex; flex-direction: column; gap: 12px; flex: none; }
+.lights { display: flex; gap: 7px; height: 28px; align-items: center; padding-left: 6px; }
+.lights i { width: 12px; height: 12px; border-radius: 50%; background: rgba(31, 42, 48, 0.18); }
+.urlbar { position: relative; height: 40px; border-radius: 10px; background: var(--glass); display: flex; align-items: center; padding: 0 6px 0 12px; font-size: 14.5px; font-weight: 500; gap: 2px; }
+.urlbar .host { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row { display: flex; align-items: center; gap: 12px; padding: 0 10px; height: 38px; border-radius: 10px; font-size: 14.5px; font-weight: 500; }
+.row.on { background: var(--glass-strong); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08); }
+.fav { width: 16px; height: 16px; border-radius: 4px; flex: none; }
+.page { flex: 1; border-radius: 10px; background: #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12); padding: 28px; color: #9aa3a8; }
+.page .bar { height: 12px; border-radius: 6px; background: #eef0f2; margin-bottom: 12px; }
+.topbar { position: relative; height: 44px; display: flex; align-items: center; gap: 6px; padding: 0 10px 0 78px; }
+.topbar .lights { position: absolute; left: 10px; top: 8px; padding: 0; }
+.topbar .nav { display: flex; gap: 2px; color: var(--ink-soft); }
+.topbar .url { margin: 0 auto; display: flex; align-items: center; gap: 2px; font-size: 13.5px; font-weight: 500; position: relative; }
+.win.top .page { margin: 0 10px 10px; }
+
+.icon { width: 30px; height: 30px; border: 0; border-radius: 7px; background: transparent; color: var(--ink); display: inline-flex; align-items: center; justify-content: center; cursor: pointer; }
+.icon:hover { background: rgba(255, 255, 255, 0.45); }
+.icon.open { background: rgba(255, 255, 255, 0.7); }
+
+/* ---------- the proposal: the popover ---------- */
+.pop { position: absolute; top: calc(100% + 6px); width: 272px; z-index: 10; background: #fff; border-radius: 12px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18), 0 0 0 0.5px rgba(0, 0, 0, 0.12); padding: 10px; display: none; flex-direction: column; gap: 8px; }
+.pop.show { display: flex; animation: in 0.14s ease-out backwards; }
+@keyframes in { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+.side .pop { left: 0; }
+.top .pop { right: -10px; }
+
+.share { height: 36px; border: 1px solid var(--line); border-radius: 8px; background: #fff; display: flex; align-items: center; justify-content: center; gap: 8px; font: inherit; font-size: 14px; font-weight: 500; color: var(--ink); cursor: pointer; }
+.share:hover { background: #f6f7f8; }
+.share.done { color: #1d7a46; }
+
+/* Arc: a grey band edge to edge, a small label, square tiles, a pin badge hanging off the corner. */
+.group { margin: 2px -10px 0; background: #f5f5f6; border-top: 1px solid rgba(0, 0, 0, 0.05); border-bottom: 1px solid rgba(0, 0, 0, 0.05); padding: 8px 14px 12px; display: flex; flex-direction: column; gap: 9px; }
+.group-label { font-size: 11px; font-weight: 500; color: rgba(31, 42, 48, 0.5); letter-spacing: 0.01em; }
+.exts { display: flex; align-items: center; gap: 24px; flex-wrap: wrap; }
+.ext { position: relative; width: 32px; height: 32px; border-radius: 7px; border: 0; padding: 0; background: #e8e8ea; display: flex; align-items: center; justify-content: center; cursor: pointer; transition: background 0.12s; }
+.ext:hover { background: #dcdcdf; }
+.ext .logo { width: 18px; height: 18px; display: block; }
+.ext .pin { position: absolute; right: -5px; bottom: -5px; width: 15px; height: 15px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.18), 0 1px 2px rgba(0, 0, 0, 0.12); display: none; align-items: center; justify-content: center; color: #555; }
+.ext.pinned .pin { display: flex; }
+.ext.add { background: transparent; color: rgba(31, 42, 48, 0.75); width: 24px; }
+.ext.add:hover { background: #e8e8ea; }
+
+.toggle-row { display: flex; align-items: center; gap: 10px; padding: 4px 4px 4px 6px; height: 34px; }
+.toggle-row .lbl { flex: 1; white-space: nowrap; display: flex; align-items: center; gap: 8px; font-size: 13.5px; }
+.toggle-row .lbl svg { color: var(--ink-soft); }
+.sw { width: 36px; height: 21px; border-radius: 11px; background: #cfd4d8; position: relative; cursor: pointer; transition: background 0.15s; flex: none; border: 0; }
+.sw::after { content: ''; position: absolute; left: 2px; top: 2px; width: 17px; height: 17px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25); transition: transform 0.15s; }
+.sw.on { background: var(--accent); }
+.sw.on::after { transform: translateX(15px); }
+
+.zoom { display: flex; align-items: center; gap: 4px; }
+.zoom button { width: 26px; height: 26px; border: 0; border-radius: 6px; background: #f4f5f6; cursor: pointer; display: flex; align-items: center; justify-content: center; color: var(--ink); }
+.zoom button:hover { background: #e8eaec; }
+.zoom span { min-width: 44px; text-align: center; font-variant-numeric: tabular-nums; font-size: 13px; cursor: pointer; border-radius: 6px; padding: 3px 0; }
+.zoom span.changed { color: var(--accent); font-weight: 600; }
+
+.foot { border-top: 1px solid var(--line); padding-top: 8px; display: flex; align-items: center; gap: 6px; }
+.badge { height: 28px; padding: 0 10px; border-radius: 7px; background: #f4f5f6; display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--ink-soft); }
+.badge.warn { color: #b4541a; background: #fdf1e8; }
+.foot .grow { flex: 1; }
+.more { width: 30px; height: 28px; border: 0; border-radius: 7px; background: transparent; cursor: pointer; display: flex; align-items: center; justify-content: center; color: var(--ink); }
+.more:hover, .more.open { background: #f4f5f6; }
+
+/* "…" turns the bottom into the rarer, heavier actions. */
+.extra { display: none; flex-direction: column; gap: 2px; }
+.extra.show { display: flex; }
+.item { height: 32px; padding: 0 8px; border: 0; border-radius: 7px; background: transparent; display: flex; align-items: center; gap: 9px; font: inherit; font-size: 13.5px; color: var(--ink); cursor: pointer; text-align: left; }
+.item:hover { background: #f4f5f6; }
+.item svg { color: var(--ink-soft); }
+.item.danger { color: #c0392b; }
+.item.danger svg { color: #c0392b; }
+
+/* Lock right before the URL: closed for https, open and orange for http. */
+.conn { display: inline-flex; align-items: center; color: var(--ink-soft); margin-right: 6px; flex: none; }
+.conn.warn { color: #c4651e; }
+.urlbar .conn { margin-right: 7px; }
+/* Pinned extensions: a row just above Favorites in the sidebar, left of Split View in the top bar. */
+.pinned-exts { display: flex; gap: 2px; }
+.pinned-exts[hidden] { display: none; }
+.pinned-exts button { width: 30px; height: 30px; border: 0; border-radius: 7px; background: transparent; display: flex; align-items: center; justify-content: center; cursor: pointer; padding: 0; }
+.pinned-exts button:hover { background: rgba(255, 255, 255, 0.45); }
+.pinned-exts .logo { width: 17px; height: 17px; display: block; }
+.sidebar .pinned-exts { padding: 0 2px; margin-bottom: -4px; }
+.favs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.favs div { height: 44px; border-radius: 10px; background: var(--glass); display: flex; align-items: center; justify-content: center; }
+.favs div i { width: 18px; height: 18px; border-radius: 5px; }
+.topbar .right { position: absolute; right: 10px; top: 7px; display: flex; align-items: center; gap: 2px; }
+.mode { display: flex; gap: 4px; }
+.mode button { height: 26px; padding: 0 12px; border-radius: 13px; border: 1px solid rgba(255,255,255,0.25); background: transparent; color: rgba(255,255,255,0.8); font: inherit; font-size: 12px; cursor: pointer; }
+.mode button.on { background: #fff; color: var(--ink); border-color: #fff; }
+.notes { color: rgba(255, 255, 255, 0.72); font-size: 12px; line-height: 1.7; margin: 0; padding-left: 18px; max-width: 1220px; }
+</style>
+</head>
+<body>
+<h1>サイト設定（URL 横の <span style="opacity:.8">⚙︎</span> ）を Arc のポップオーバーに：サイドバー版とトップバー版は同じ中身・同じ状態</h1>
+
+<div class="mode"><button class="on" data-mode="https">https://</button><button data-mode="http">http://</button></div>
+<div class="cases">
+  <div class="case">
+    <p>A. サイドバーの URL 欄の横（クリックで開閉）</p>
+    <div class="win side">
+      <div class="sidebar">
+        <div class="lights"><i></i><i></i><i></i></div>
+        <div class="urlbar">
+          <span class="conn"></span><span class="host">chromewebstore.google.com</span>
+          <button class="icon" title="URL をコピー" data-icon="link"></button>
+          <button class="icon trigger" data-icon="controls"></button>
+          <div class="pop"></div>
+        </div>
+        <div class="pinned-exts"></div>
+        <div class="favs"><div><i style="background:#ea4335"></i></div><div><i style="background:#1a73e8"></i></div><div><i style="background:#cc0000"></i></div><div><i style="background:#0f9d58"></i></div></div>
+        <div class="row on"><span class="fav" style="background:#e8453c"></span>Chrome Web Store</div>
+        <div class="row"><span class="fav" style="background:#24292f"></span>GitHub</div>
+        <div class="row"><span class="fav" style="background:#5b5bd6"></span>Linear</div>
+      </div>
+      <div class="page"><div class="bar" style="width:60%"></div><div class="bar"></div><div class="bar" style="width:80%"></div></div>
+    </div>
+  </div>
+
+  <div class="case">
+    <p>B. サイドバーを隠したときのトップバー（同じポップオーバー）</p>
+    <div class="win top">
+      <div class="topbar">
+        <div class="lights"><i></i><i></i><i></i></div>
+        <div class="nav"><button class="icon" data-icon="back"></button><button class="icon" data-icon="fwd"></button><button class="icon" data-icon="reload"></button></div>
+        <div class="url">
+          <span class="conn"></span><span class="host">chromewebstore.google.com</span>
+          <button class="icon" title="URL をコピー" data-icon="link"></button>
+          <button class="icon trigger" data-icon="controls"></button>
+          <div class="pop"></div>
+        </div>
+        <div class="right"><div class="pinned-exts"></div><button class="icon" title="Split View" data-icon="split"></button></div>
+      </div>
+      <div class="page"><div class="bar" style="width:60%"></div><div class="bar"></div><div class="bar" style="width:80%"></div></div>
+    </div>
+  </div>
+</div>
+
+<ul class="notes">
+  <li>上から：URL を共有（コピー）／拡張機能（アイコンを押すと実行、右クリックでピン留め。ピン留めしたものはタイルの右下にピンが付き、ポップオーバーにも残したまま、ピン留めが1つもなければその欄ごと消える。サイドバーではお気に入りの真上、トップバーでは Split View の左にも並ぶ。＋でウェブストア）／ピクチャ・イン・ピクチャ／カメラ・マイク／表示の大きさ（数字を押すと 100% に戻る）。</li>
+  <li>URL のすぐ左に鍵：https は閉じた鍵、http は開いた鍵（オレンジ）。上の https/http で切り替えて確認できる。</li>
+  <li>下：🔒 保護された接続（http なら「保護されていない」で色が変わる）。「…」で頻度の低い操作（このサイトのデータを消す、拡張機能を管理）を展開。</li>
+  <li>A と B は同じコンポーネント・同じ状態。片方でトグルやズーム、ピン留めを変えるともう片方にも反映（このモックでも連動）。設定画面の拡張機能・権限とも同じデータを見る。</li>
+</ul>
+
+<template id="pop-tpl">
+  <button class="share"><span data-icon="share"></span><span class="share-lbl">Share URL</span></button>
+  <div class="group">
+    <div class="group-label">Extensions</div>
+    <div class="exts"></div>
+  </div>
+  <div class="toggle-row"><span class="lbl"><span data-icon="pip"></span>ピクチャ・イン・ピクチャ</span><button class="sw" data-key="pip"></button></div>
+  <div class="toggle-row"><span class="lbl"><span data-icon="cam"></span>カメラとマイク</span><button class="sw" data-key="media"></button></div>
+  <div class="toggle-row"><span class="lbl"><span data-icon="zoomi"></span>表示の大きさ</span>
+    <span class="zoom"><button data-z="-1" data-icon="minus"></button><span class="zv"></span><button data-z="1" data-icon="plus"></button></span>
+  </div>
+  <div class="extra">
+    <button class="item danger"><span data-icon="trash"></span>このサイトのデータを消す…</button>
+    <button class="item"><span data-icon="puzzle"></span>拡張機能を管理…</button>
+  </div>
+  <div class="foot">
+    <span class="badge secure"><span data-icon="lock"></span>Secure</span>
+    <span class="grow"></span>
+    <button class="more" data-icon="dots"></button>
+  </div>
+</template>
+
+<script>
+const P = {
+  link: 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1',
+  controls: 'M7 4h10a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3zM8 9.5h4M15 9.5h1M8 14.5h1M12 14.5h4M13.5 8v3M10.5 13v3',
+  share: 'M12 15V4M8 8l4-4 4 4M6 12v6a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2v-6',
+  check: 'M5 12.5l4.5 4.5L19 7.5',
+  pip: 'M4 6h16v12H4zM12 12h6v4h-6z',
+  cam: 'M4 8h11v9H4zM15 11l5-3v9l-5-3',
+  zoomi: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4',
+  minus: 'M6 12h12', plus: 'M6 12h12M12 6v12',
+  lock: 'M7 11V8a5 5 0 0 1 10 0v3M6 11h12v9H6z',
+  unlock: 'M7 11V8a5 5 0 0 1 9.6-2M6 11h12v9H6z',
+  dots: 'M6 12h.01M12 12h.01M18 12h.01',
+  trash: 'M5 7h14M10 7V5h4v2M7 7l1 13h8l1-13',
+  puzzle: 'M9 4h4v3a2 2 0 1 0 4 0V4h3v6h-3a2 2 0 1 0 0 4h3v6h-6v-3a2 2 0 1 0-4 0v3H4v-6h3a2 2 0 1 0 0-4H4V4z',
+  pin: 'M9 4h6l-1 6 3 3H7l3-3zM12 13v7',
+  split: 'M4 5h16v14H4zM12 5v14',
+  back: 'M15 6l-6 6 6 6', fwd: 'M9 6l6 6-6 6', reload: 'M19 12a7 7 0 1 1-2-5M19 4v4h-4',
+}
+const svg = (n, s = 17) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${n === 'dots' ? 3 : 1.7}" stroke-linecap="round" stroke-linejoin="round"><path d="${P[n]}"/></svg>`
+const paint = (root) => root.querySelectorAll('[data-icon]').forEach((el) => { if (!el.querySelector('svg')) el.insertAdjacentHTML('afterbegin', svg(el.dataset.icon, el.closest('.zoom') ? 14 : el.closest('.lbl,.item,.badge') ? 15 : 17)) })
+
+// One state for both popovers: that is the point of the mock.
+const state = {
+  secure: true,
+  pip: true,
+  media: false,
+  zoom: 100,
+  exts: [
+    { id: 'gpt', name: 'ChatGPT', pinned: true, logo: '<svg class="logo" viewBox="0 0 24 24"><circle cx="12" cy="12" r="11" fill="#10a37f"/><path d="M12 6.5l4.8 2.75v5.5L12 17.5l-4.8-2.75v-5.5z" fill="none" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/><circle cx="12" cy="12" r="1.6" fill="#fff"/></svg>' },
+    { id: 'ubo', name: 'uBlock Origin', pinned: false, logo: '<svg class="logo" viewBox="0 0 24 24"><path d="M12 1.5l9 3.2v6.8c0 5.5-3.8 9.6-9 11-5.2-1.4-9-5.5-9-11V4.7z" fill="#800000"/><text x="12" y="15" text-anchor="middle" font-size="8.5" font-weight="700" fill="#fff" font-family="Arial, sans-serif">uO</text></svg>' },
+  ],
+  copied: false,
+}
+
+const pops = [...document.querySelectorAll('.pop')]
+const tpl = document.getElementById('pop-tpl')
+pops.forEach((pop) => { pop.append(tpl.content.cloneNode(true)); paint(pop) })
+paint(document)
+
+// The lock by the URL: a solid body and a thick shackle, so it reads at a glance.
+const lockIcon = (closed) => `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="${closed ? 'M7.5 11V8a4.5 4.5 0 0 1 9 0v3' : 'M7.5 11V8a4.5 4.5 0 0 1 8.7-1.6'}"/><rect x="5" y="10.5" width="14" height="10" rx="2.2" fill="currentColor" stroke="none"/></svg>`
+function render() {
+  const pinned = state.exts.filter((e) => e.pinned)
+  document.querySelectorAll('.pinned-exts').forEach((row) => { row.hidden = pinned.length === 0; row.innerHTML = pinned.map((e) => `<button title="${e.name}">${e.logo}</button>`).join('') })
+  document.querySelectorAll('.conn').forEach((c) => { c.classList.toggle('warn', !state.secure); c.innerHTML = lockIcon(state.secure) })
+  document.querySelectorAll('.host').forEach((h) => { h.textContent = 'chromewebstore.google.com' })
+  document.querySelectorAll('[data-mode]').forEach((b) => b.classList.toggle('on', (b.dataset.mode === 'https') === state.secure))
+  for (const pop of pops) {
+    const exts = pop.querySelector('.exts')
+    exts.innerHTML = state.exts.map((e) => `<button class="ext ${e.pinned ? 'pinned' : ''}" data-ext="${e.id}" title="${e.name}">${e.logo}<span class="pin">${svg('pin', 10)}</span></button>`).join('') + `<button class="ext add" title="ウェブストアで探す">${svg('plus', 18)}</button>`
+    pop.querySelector('[data-key=pip]').classList.toggle('on', state.pip)
+    pop.querySelector('[data-key=media]').classList.toggle('on', state.media)
+    const zv = pop.querySelector('.zv')
+    zv.textContent = state.zoom + '%'
+    zv.classList.toggle('changed', state.zoom !== 100)
+    const share = pop.querySelector('.share')
+    share.classList.toggle('done', state.copied)
+    share.querySelector('[data-icon]').innerHTML = svg(state.copied ? 'check' : 'share')
+    share.querySelector('.share-lbl').textContent = state.copied ? 'Copied' : 'Share URL'
+    const b = pop.querySelector('.badge')
+    b.classList.toggle('warn', !state.secure)
+    b.innerHTML = svg(state.secure ? 'lock' : 'unlock', 15) + (state.secure ? 'Secure' : 'Not secure')
+  }
+}
+
+document.addEventListener('click', (e) => {
+  const t = e.target
+  const mode = t.closest('[data-mode]')
+  if (mode) { state.secure = mode.dataset.mode === 'https'; render(); return }
+  const trig = t.closest('.trigger')
+  if (trig) {
+    const pop = trig.parentElement.querySelector('.pop')
+    const open = !pop.classList.contains('show')
+    pops.forEach((p) => p.classList.remove('show'))
+    document.querySelectorAll('.trigger').forEach((x) => x.classList.remove('open'))
+    pop.classList.toggle('show', open)
+    trig.classList.toggle('open', open)
+    return
+  }
+  const pop = t.closest('.pop')
+  if (!pop) {
+    pops.forEach((p) => p.classList.remove('show'))
+    document.querySelectorAll('.trigger').forEach((x) => x.classList.remove('open'))
+    return
+  }
+  const sw = t.closest('.sw')
+  if (sw) state[sw.dataset.key] = !state[sw.dataset.key]
+  const z = t.closest('[data-z]')
+  if (z) state.zoom = Math.min(300, Math.max(30, state.zoom + 10 * Number(z.dataset.z)))
+  if (t.closest('.zv')) state.zoom = 100
+  if (t.closest('.share')) { state.copied = true; setTimeout(() => { state.copied = false; render() }, 1400) }
+  if (t.closest('.more')) {
+    const more = pop.querySelector('.more')
+    more.classList.toggle('open')
+    pop.querySelector('.extra').classList.toggle('show')
+  }
+  render()
+})
+// Right-click an extension to pin / unpin it.
+document.addEventListener('contextmenu', (e) => {
+  const x = e.target.closest('[data-ext]')
+  if (!x) return
+  e.preventDefault()
+  const ext = state.exts.find((v) => v.id === x.dataset.ext)
+  ext.pinned = !ext.pinned
+  render()
+})
+// The badge flips on double-click, to show the http case.
+document.addEventListener('dblclick', (e) => { if (e.target.closest('.badge')) { state.secure = !state.secure; render() } })
+
+render()
+// Open in the top bar at first, so the sidebar's pinned row and Favorites stay visible.
+const first = document.querySelector('.win.top .pop')
+first.classList.add('show'); first.style.animation = 'none'
+document.querySelector('.win.top .trigger').classList.add('open')
+if (location.hash === '#http') { state.secure = false; render() }
+if (location.hash === '#nopin') { state.exts.forEach((e) => (e.pinned = false)); render() }
+</script>
+</body>
+</html>

@@ -1,5 +1,5 @@
 // Chrome extensions: one ElectronChromeExtensions per app session, all loaded from one shared folder.
-import { app, dialog, ipcMain, session as electronSession } from 'electron'
+import { Menu, app, dialog, ipcMain, session as electronSession } from 'electron'
 import type { Session } from 'electron'
 import { mkdirSync, renameSync, rmSync, watch, type FSWatcher } from 'node:fs'
 import { join } from 'node:path'
@@ -29,9 +29,9 @@ function parentWindow() {
   return orbit && !orbit.win.isDestroyed() ? orbit.win : undefined
 }
 
-async function confirm(message: string, detail: string, icon?: Electron.NativeImage): Promise<boolean> {
+async function confirm(message: string, detail: string, icon?: Electron.NativeImage, ok = '許可'): Promise<boolean> {
   const win = parentWindow()
-  const opts = { type: 'question' as const, buttons: ['許可', 'キャンセル'], defaultId: 1, cancelId: 1, message, detail, icon }
+  const opts = { type: 'question' as const, buttons: [ok, 'キャンセル'], defaultId: 1, cancelId: 1, message, detail, icon }
   const { response } = win ? await dialog.showMessageBox(win, opts) : await dialog.showMessageBox(opts)
   return response === 0
 }
@@ -193,6 +193,27 @@ export function setupExtensions(o: Orbit): void {
         for (const s of sessions.keys()) await uninstallExtension(cmd.id, { session: s, extensionsPath: dir }).catch(() => {})
         o.notifyExtensionsChanged()
       })()
+    } else if (cmd.type === 'extensionMenu') {
+      const name = list().find((e) => e.id === cmd.id)?.name ?? 'この拡張機能'
+      const pinned = o.state.settings.pinnedExtensions
+      const isPinned = pinned.includes(cmd.id)
+      Menu.buildFromTemplate([
+        { label: name, enabled: false },
+        { type: 'separator' },
+        {
+          label: isPinned ? 'ピン留めを外す' : 'ピン留めする',
+          click: () => o.run({ type: 'settings', patch: { pinnedExtensions: isPinned ? pinned.filter((id) => id !== cmd.id) : [...pinned, cmd.id] } }),
+        },
+        {
+          label: '削除…',
+          click: () =>
+            void confirm(`「${name}」を削除しますか？`, 'すべてのアプリから削除します。', undefined, '削除').then((ok) => {
+              if (ok) o.run({ type: 'removeExtension', id: cmd.id })
+            }),
+        },
+        { type: 'separator' },
+        { label: '拡張機能を管理…', click: () => o.run({ type: 'openSettings', page: 'extensions' }) },
+      ]).popup({ window: o.win })
     } else if (cmd.type === 'openWebStore') {
       const appId = o.loginForNewTab()
       o.closeOverlay()

@@ -8,7 +8,8 @@ import { activeSpace, byUse, currentView, internalPage, isLightColor, SIDEBAR_MA
 import { recommendationsFor, siteOf } from '../../shared/recommend'
 import { newSwipe, swipeStep, type Swipe } from '../../shared/logic'
 import { Flyer, Stage, type Launch, type Satellite } from './Stage'
-import { Favicon, Icon } from './Icon'
+import { Favicon, Icon, LockIcon } from './Icon'
+import { PinnedExtensions } from './Extensions'
 import { hostOf, orbit, useOrbit, type Snapshot } from './store'
 import './styles.css'
 
@@ -106,7 +107,7 @@ function UrlButton({ snap }: { snap: Snapshot }) {
   const label = internalPage(url) ? url.replace(/#.*$/, '') : hostOf(url)
   return (
     <button class="url" title={url ? `${url}\nクリックで URL を変える` : 'URL を変える'} onClick={() => send({ type: 'openOverlay', mode: { kind: 'command', editUrl: true } })}>
-      {cur?.loading && <span class="spinner" />}
+      {cur?.loading ? <span class="spinner" /> : snap.runtime.site && /^https?:/.test(url) && <LockIcon secure={snap.runtime.site.secure} />}
       <span class="label">{label || 'アプリを選ぶ'}</span>
     </button>
   )
@@ -136,36 +137,27 @@ function CopyUrl({ snap }: { snap: Snapshot }) {
   )
 }
 
-/** Arc's site controls, next to 🔗: zoom, camera and microphone, the site's data. */
-function SiteControls({ snap }: { snap: Snapshot }) {
+/** Arc's site controls, next to 🔗: a popover with sharing, extensions, Picture-in-Picture, camera and microphone, zoom.
+ *  In the sidebar it opens to the right from the URL field's left edge; in the top bar, to the left from the button. */
+function SiteControls({ snap, where }: { snap: Snapshot; where: 'sidebar' | 'topbar' }) {
   const url = urlOf(snap)
   const web = /^https?:/.test(url)
+  const open = snap.overlay.kind === 'site'
   return (
     <button
-      class="icon site-controls"
+      class={`icon site-controls ${open ? 'active' : ''}`}
       title="このサイトの設定"
       disabled={!web}
       onClick={(e) => {
+        if (open) return send({ type: 'closeOverlay' })
         const r = (e.currentTarget as HTMLElement).getBoundingClientRect()
-        send({ type: 'siteMenu', x: r.left, y: r.bottom + 4 })
+        const field = (e.currentTarget as HTMLElement).closest('.urlbar')?.getBoundingClientRect()
+        if (where === 'sidebar' && field) send({ type: 'siteControls', x: field.left, y: field.bottom + 6, align: 'left' })
+        else send({ type: 'siteControls', x: r.right, y: r.bottom + 6, align: 'right' })
       }}
     >
       <Icon name="controls" size={17} />
     </button>
-  )
-}
-
-function Extensions({ snap }: { snap: Snapshot }) {
-  const { runtime } = snap
-  if (!runtime.activePartition || runtime.activeWebContentsId === undefined) return null
-  return (
-    <browser-action-list
-      key={`${runtime.activePartition}:${runtime.extensionsVersion}`}
-      class="extensions"
-      partition={runtime.activePartition}
-      tab={String(runtime.activeWebContentsId)}
-      alignment="bottom right"
-    />
   )
 }
 
@@ -184,10 +176,10 @@ function TopBar({ snap }: { snap: Snapshot }) {
       <div class="windowbar-center">
         <CopyUrl snap={snap} />
         <UrlButton snap={snap} />
-        <SiteControls snap={snap} />
-        <Extensions snap={snap} />
+        <SiteControls snap={snap} where="topbar" />
       </div>
       <div class="windowbar-right">
+        <PinnedExtensions snap={snap} where="topbar" />
         <SplitButton on={!!state.splitView[state.activeSpaceId]} />
       </div>
     </div>
@@ -284,9 +276,9 @@ function Sidebar({ snap, floating = false }: { snap: Snapshot; floating?: boolea
           <div class="urlbar">
             <UrlButton snap={snap} />
             <CopyUrl snap={snap} />
-            <SiteControls snap={snap} />
-            <Extensions snap={snap} />
+            <SiteControls snap={snap} where="sidebar" />
           </div>
+          <PinnedExtensions snap={snap} where="sidebar" />
         </>
       )}
 

@@ -31,6 +31,19 @@ export function grantedFor(partition: string, url: string): string[] {
   return [...kinds]
 }
 
+/** Camera and microphone are only ever allowed on https (and http://localhost while developing). */
+export function canGrant(url: string): boolean {
+  const origin = originOf(url)
+  return origin.startsWith('https:') || origin.startsWith('http://localhost')
+}
+
+/** Allow camera and microphone for this site in this app until Orbit quits, without asking (https only, as when asked). */
+export function grantFor(partition: string, url: string): void {
+  const origin = originOf(url)
+  if (!canGrant(url)) return
+  for (const kinds of ['audio', 'video', 'audio,video']) granted.add(`${partition}|${origin}|media:${kinds}`)
+}
+
 /** Take back camera and microphone from this site in this app; it asks again next time. */
 export function revokeFor(partition: string, url: string): void {
   const origin = originOf(url)

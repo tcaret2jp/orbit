@@ -29,8 +29,16 @@ export type Command =
   | { type: 'emojiPanel' }
   /** Copy the URL of the page the URL field shows. */
   | { type: 'copyUrl' }
-  /** Arc's site controls next to the URL: zoom, camera/microphone, site data. x, y: where the menu opens, in window coordinates. */
-  | { type: 'siteMenu'; x: number; y: number }
+  /** Arc's site controls next to the URL (a popover in the overlay). x, y: where it opens, in window coordinates. */
+  | { type: 'siteControls'; x: number; y: number; align: 'left' | 'right' }
+  /** Zoom the focused page: +1 / -1 step, or 0 for actual size. */
+  | { type: 'siteZoom'; origin: string; step: 1 | -1 | 0 }
+  /** Allow or take back camera and microphone for the focused page's site, in its app. */
+  | { type: 'siteMedia'; origin: string; allow: boolean }
+  /** Forget the focused site's cookies and data in its app (asks first). */
+  | { type: 'clearSiteData' }
+  /** Right-click on an extension in the site controls: pin it, remove it, manage extensions. */
+  | { type: 'extensionMenu'; id: string }
   | { type: 'contextMenu'; target: 'app' | 'tab' | 'space'; id: string }
   | { type: 'peekToTab' }
   | { type: 'toggleSplit' }
