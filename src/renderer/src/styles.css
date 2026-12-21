@@ -332,17 +332,22 @@ body.dark .favicon.letter { background: rgba(255, 255, 255, 0.2); }
 
 /* ---------- the hidden sidebar, slid in over the page (float view) ---------- */
 body.float { background: transparent !important; }
-/* Nothing floating: the sidebar itself slides in from the side. Same colour as the top bar and flush with it
-   and the left edge, with no shadow or corners; a hairline is all that parts it from the page. */
-.float-wrap { height: 100vh; display: inline-flex; padding: 0; }
-.float-wrap .sidebar { height: 100%; background: var(--space); border-radius: 0; padding-top: 2px; box-shadow: inset -1px 0 0 rgba(31, 42, 48, 0.1); }
-body.dark .float-wrap .sidebar { box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.12); }
+/* Nothing floating: the sidebar itself slides in from the side and the window then looks just as it does with the
+   sidebar pinned. It is flush with the top bar (the page's top, y 40) and the window's bottom, in the same colour,
+   with no shadow or line. Where it cuts across the page, the page's corners are drawn round again (9px, like its
+   others) at the page's top and at its bottom (8px above the window's bottom), so the pastel above and below the
+   page meets it exactly where it does elsewhere. */
+.float-wrap { --page-r: 9px; --page-gap: 8px; position: relative; height: 100vh; display: inline-flex; padding: 0; }
+.float-wrap .sidebar { height: 100%; background: var(--space); border-radius: 0; padding-top: 2px; box-shadow: none; }
+.float-wrap::before, .float-wrap::after { content: ''; position: absolute; left: 100%; width: var(--page-r); height: var(--page-r); pointer-events: none; }
+.float-wrap::before { top: 0; background: radial-gradient(circle at 100% 100%, transparent calc(var(--page-r) - 0.5px), var(--space) var(--page-r)); }
+.float-wrap::after { bottom: var(--page-gap); background: radial-gradient(circle at 100% 0, transparent calc(var(--page-r) - 0.5px), var(--space) var(--page-r)); }
 .spacebar button.icon.pin { position: absolute; right: 2px; bottom: 0; width: 28px; height: 28px; }
 .float-wrap .spacebar { position: relative; padding-left: 30px; padding-right: 30px; }
 .float-wrap.in { animation: float-in 0.22s cubic-bezier(0.2, 0.9, 0.3, 1) both; }
 .float-wrap.out { animation: float-out 0.18s ease-in both; }
-@keyframes float-in { from { transform: translateX(-100%); } }
-@keyframes float-out { to { transform: translateX(-100%); } }
+@keyframes float-in { from { transform: translateX(calc(-100% - var(--page-r))); } }
+@keyframes float-out { to { transform: translateX(calc(-100% - var(--page-r))); } }
 
 /* ---------- fitting any window width ----------
    Page views are drawn above this UI, so nothing may spill out of the sidebar or the top bar: it would be hidden
