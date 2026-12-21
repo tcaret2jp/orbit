@@ -216,6 +216,15 @@ function Sidebar({ snap, floating = false }: { snap: Snapshot; floating?: boolea
   const wheel = useRef<Swipe>(newSwipe())
   const { state, runtime } = snap
   const space = activeSpace(state)
+  // Changing space slides the space's own apps and tabs in from the side it came from; the favorites above stay put,
+  // which is what shows they belong to every space.
+  const spaceIndex = state.spaces.findIndex((x) => x.id === state.activeSpaceId)
+  const lastIndex = useRef(spaceIndex)
+  const slide = useRef<'' | 'from-right' | 'from-left'>('')
+  if (lastIndex.current !== spaceIndex) {
+    slide.current = spaceIndex > lastIndex.current ? 'from-right' : 'from-left'
+    lastIndex.current = spaceIndex
+  }
   const current = currentView(state)
   const split = state.splitView[space.id]
   // The URL field and back/forward follow the focused pane in Split View.
@@ -283,12 +292,12 @@ function Sidebar({ snap, floating = false }: { snap: Snapshot; floating?: boolea
 
       {/* Favorites are one pool shared by every space, so the shelf stays even when empty and takes a drop. */}
       {state.favoriteIds.length === 0 ? (
-        <div class="favorites-empty" {...drag('favorites', null, 0)} title="お気に入りはすべてのスペースで共通です">
-          <div class="favorites empty">
-            <span class="slot" />
-            <span class="slot" />
-            <span class="slot" />
-          </div>
+        <div class="favorites empty" {...drag('favorites', null, 0)}>
+          {[0, 1, 2].map((i) => (
+            <span key={i} class="slot">
+              <Icon name="star" size={15} />
+            </span>
+          ))}
         </div>
       ) : (
         <div class="favorites" {...drag('favorites', null, state.favoriteIds.length)}>
@@ -317,7 +326,7 @@ function Sidebar({ snap, floating = false }: { snap: Snapshot; floating?: boolea
         </div>
       )}
 
-      <div class="scroll">
+      <div key={space.id} class={`scroll ${slide.current}`}>
         <div
           class="space-name"
           onContextMenu={(e) => {
