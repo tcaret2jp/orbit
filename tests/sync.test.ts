@@ -84,6 +84,15 @@ describe('sync', () => {
     expect(sameDoc(stateToDoc(s, doc, 2), doc)).toBe(true)
   })
 
+  it('a document back from the database with its keys reordered is still the same', () => {
+    const { state } = withApp('a')
+    const doc = stateToDoc(state, undefined, 1)
+    const reorder = (v: unknown): unknown =>
+      v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).reverse().map((k) => [k, reorder((v as Record<string, unknown>)[k])])) : v
+    const back = reorder(doc) as typeof doc
+    expect(sameDoc(stateToDoc(state, back, 99), back)).toBe(true)
+  })
+
   it('knows a new install', () => {
     expect(isPristine(M.defaultState())).toBe(true)
     expect(isPristine(withApp('a').state)).toBe(false)

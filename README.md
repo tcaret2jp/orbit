@@ -21,9 +21,38 @@ Biscuit のように**アプリごとにログインが分かれ**、見た目�
 | Peek | Shift+クリックでリンクを重ねて表示、Esc で閉じる、「タブにする」 |
 | 通知・未読 | ページの通知を OS 通知に。未読はドットか数字、アプリ別ミュート・全体ミュート、Dock バッジ |
 | Chrome 拡張機能 | ウェブストアの「Chrome に追加」か、設定タブで URL / ID を入力。ボタンは URL 欄の右 |
+| アカウントと同期 | 設定タブで Google ログイン。スペース・アプリ・お気に入り・設定・閲覧履歴がほかのコンピュータの Orbit と同じになる（各アプリのログイン＝Cookie は送らない） |
+| タブを送る | タブ・アプリの右クリック、⌘T・リンクの「どこで開く？」から「ほかのデバイスに送る」。届いた側は一時タブと通知 |
+| アップデート | 起動30秒後と6時間ごとに新しい版を確かめて用意し、「再起動してアップデート」か終了時に入れ替わる（設定タブで手動確認・自動確認のオフ） |
 | その他 | ⌘[ ⌘] 戻る・進む、右クリックでアプリの編集・ミュート・削除。最初のスペースは 👋 Default |
 
-データは `~/Library/Application Support/Orbit/`（`state.json`・`history.json`・`Extensions/`）。
+データは `~/Library/Application Support/Orbit/`（`state.json`・`history.json`・`Extensions/`・`auth.bin`＝ログイン・`sync.json`＝最後に同期した内容）。
+
+### 入れ直したとき
+
+Orbit.app を消して入れ直すと、前のデータ（スペース・履歴・拡張機能・各アプリのログイン）は引き継がず、まっさらで始まります。前のデータは「Orbit 以前のデータ 日時」としてゴミ箱に入ります。アカウントにログインし直せば、同期していたものは戻ります。
+
+仕組み：Mac はアプリが消されたことを知らせないので、アプリ本体（拡張属性 `dev.tcaret2jp.orbit.install`）とデータフォルダ（`install.json`）に同じ目印を置き、起動時に本体の目印がなければ「入れ直し」とみなします。対象は `/Applications` か `~/Applications` の `Orbit.app` だけで、dmg の上から直接開いたものや `dist/` のものでは何もしません。dmg から手で上書きしても入れ直し扱いになるので、更新はアップデート機能を使ってください。
+
+## アカウントと同期の準備（初回だけ）
+
+1. Supabase で新しいプロジェクトを作る（リージョンは Tokyo）
+2. Google Cloud Console →「API とサービス」→「認証情報」で OAuth クライアント ID（ウェブアプリケーション）を作り、承認済みのリダイレクト URI に `https://<プロジェクトの ref>.supabase.co/auth/v1/callback` を入れる。OAuth 同意画面は「テスト」のままで、自分の Google アカウントをテストユーザーに足す
+3. Supabase →「Authentication」→「Sign In / Providers」→ Google をオンにして、クライアント ID とシークレットを入れる
+4. Supabase →「Authentication」→「URL Configuration」の Redirect URLs に `http://127.0.0.1:53682/callback/**`・`http://127.0.0.1:53683/callback/**`・`http://127.0.0.1:53684/callback/**` を足す（ログインのたびに末尾が変わるので `**` まで入れる）
+5. Supabase の SQL Editor で [`supabase/migrations/0001_orbit.sql`](supabase/migrations/0001_orbit.sql) を実行する
+6. `.env.example` を `.env` にコピーして、Project URL と anon（publishable）キーを入れる（`.env` はコミットしない）。ビルドした Orbit に埋め込まれる
+
+## リリース（Mac で）
+
+アプリのコードは private のまま、配布物だけ public の `tcaret2jp/orbit-releases` に置きます。
+
+```bash
+npm version patch --no-git-tag-version   # package.json の版を上げてコミット・push
+npm run release:mac                       # ビルドして orbit-releases に下書きリリース
+```
+
+GitHub で下書きを公開すると、各 Orbit が次の確認で見つけて入れ替えます。dmg は新しく入れる人向け、zip と `latest-mac.yml` は自動アップデート用です。
 
 ## 開発
 
@@ -32,7 +61,7 @@ npm install
 npm run dev        # 起動
 npm run typecheck
 npm test
-npm run build:mac  # Mac で dmg を作る（署名なし）
+npm run build:mac  # Mac で dmg と zip を作る（署名なし）
 ```
 
 開発用の環境変数：`ORBIT_USER_DATA=<dir>` でデータの場所を変える、`ORBIT_SELFTEST=split|peek|command|newtab|ext|settings|extensions|hidden|float|search|where|narrow|launch` で起動後にその画面を開く。

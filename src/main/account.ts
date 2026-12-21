@@ -5,7 +5,7 @@ import { Menu, app, safeStorage } from 'electron'
 import { createServer, type Server } from 'node:http'
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID } from 'node:crypto'
 import { createClient, type Session, type SupabaseClient } from '@supabase/supabase-js'
 import type { AccountInfo } from '../shared/types'
 import { listBrowsers } from './browsers'
@@ -53,6 +53,9 @@ export function supabase(): SupabaseClient | undefined {
 
 // ---------- the session on disk, encrypted ----------
 
+/** Forget the saved login on this computer (set by makeStorage). */
+let clearStoredLogin = () => rmSync(authFile(), { force: true })
+
 function authFile(): string {
   return join(app.getPath('userData'), 'auth.bin')
 }
@@ -77,6 +80,10 @@ function makeStorage() {
       console.error('Orbit: could not save the login', e)
     }
   }
+  clearStoredLogin = () => {
+    data = {}
+    save()
+  }
   return {
     getItem: (k: string) => data[k] ?? null,
     setItem: (k: string, v: string) => {
@@ -96,17 +103,42 @@ function deviceFile(): string {
   return join(app.getPath('userData'), 'device.json')
 }
 
-/** This computer's id among your devices (new with each install). */
-export function deviceId(): string {
+interface DeviceFile {
+  /** This computer's id in each account (new with each install). */
+  byUser: Record<string, string>
+  /** The account last logged in here: logging in with another one asks before mixing their data. */
+  lastUser?: string
+}
+
+function readDeviceFile(): DeviceFile {
   try {
-    const raw = JSON.parse(readFileSync(deviceFile(), 'utf8')) as { id?: unknown }
-    if (typeof raw.id === 'string' && raw.id) return raw.id
+    const raw = JSON.parse(readFileSync(deviceFile(), 'utf8')) as Partial<DeviceFile>
+    return { byUser: raw.byUser && typeof raw.byUser === 'object' ? raw.byUser : {}, lastUser: typeof raw.lastUser === 'string' ? raw.lastUser : undefined }
   } catch {
-    // None yet.
+    return { byUser: {} }
   }
+}
+
+/** This computer's id among your devices, in the account logged in now. */
+export function deviceId(): string {
+  const uid = session?.user.id ?? ''
+  const f = readDeviceFile()
+  if (f.byUser[uid]) return f.byUser[uid]
   const id = randomUUID()
-  writeFileSync(deviceFile(), JSON.stringify({ id }))
+  f.byUser[uid] = id
+  writeFileSync(deviceFile(), JSON.stringify(f))
   return id
+}
+
+/** The account that was last logged in on this computer, if any. */
+export function lastUser(): string | undefined {
+  return readDeviceFile().lastUser
+}
+
+export function setLastUser(userId: string): void {
+  const f = readDeviceFile()
+  f.lastUser = userId
+  writeFileSync(deviceFile(), JSON.stringify(f))
 }
 
 // ---------- logging in ----------
@@ -150,9 +182,10 @@ function listen(server: Server, port: number): Promise<boolean> {
   })
 }
 
+const esc = (t: string) => t.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
 const PAGE = (title: string, body: string) =>
   `<!doctype html><meta charset="utf-8"><title>Orbit</title><body style="font:15px -apple-system,system-ui;padding:48px;text-align:center;color:#222">` +
-  `<h2>${title}</h2><p>${body}</p></body>`
+  `<h2>${esc(title)}</h2><p>${esc(body)}</p></body>`
 
 /** Ask which browser the login page should open in, when there are several. */
 function chooseBrowser(): Promise<((url: string) => void) | undefined> {
@@ -176,9 +209,20 @@ function chooseBrowser(): Promise<((url: string) => void) | undefined> {
   })
 }
 
-/** Open Google's login in a browser and wait for it to come back. */
+let starting = false
+
+/** Open Google's login in a browser and wait for it to come back. One at a time. */
 export async function signIn(): Promise<void> {
-  if (!client || info.status === 'signedIn') return
+  if (!client || info.status === 'signedIn' || starting) return
+  starting = true
+  try {
+    await startSignIn(client)
+  } finally {
+    starting = false
+  }
+}
+
+async function startSignIn(c: SupabaseClient): Promise<void> {
   stopPending()
   const open = await chooseBrowser()
   if (!open) return
@@ -191,19 +235,22 @@ export async function signIn(): Promise<void> {
     }
   }
   if (!port) return setAccountInfo({ error: 'ログインを受け取るポートが空いていません' })
-  const redirectTo = `http://127.0.0.1:${port}/callback`
-  const c = client
+  // A new random path for each login: nothing else on this computer can end it, or slip in a code of its own.
+  const nonce = randomBytes(16).toString('hex')
+  const redirectTo = `http://127.0.0.1:${port}/callback/${nonce}`
+  let answered = false
   server.on('request', (req, res) => {
     const url = new URL(req.url ?? '/', redirectTo)
-    if (url.pathname !== '/callback') {
+    if (url.pathname !== `/callback/${nonce}` || answered) {
       res.writeHead(404).end()
       return
     }
+    answered = true
     const code = url.searchParams.get('code')
     const done = (ok: boolean, detail = '') => {
       res.writeHead(ok ? 200 : 400, { 'content-type': 'text/html; charset=utf-8' })
       res.end(ok ? PAGE('ログインしました', 'Orbit に戻ってください。このタブは閉じてかまいません。') : PAGE('ログインできませんでした', detail))
-      stopPending()
+      if (pending?.server === server) stopPending()
     }
     if (!code) {
       const why = url.searchParams.get('error_description') ?? 'もう一度お試しください。'
@@ -222,6 +269,7 @@ export async function signIn(): Promise<void> {
   pending = {
     server,
     timer: setTimeout(() => {
+      if (pending?.server !== server) return
       stopPending()
       if (info.status === 'signingIn') setAccountInfo({ status: 'signedOut' })
     }, LOGIN_TIMEOUT_MS),
@@ -243,9 +291,12 @@ export function cancelSignIn(): void {
   if (info.status === 'signingIn') setAccountInfo({ status: 'signedOut' })
 }
 
-/** Log out on this computer only. What is saved here stays. */
+/** Log out on this computer only. What is saved here stays; the saved login does not. */
 export async function signOut(): Promise<void> {
   stopPending()
-  await client?.auth.signOut({ scope: 'local' })
+  const result = await client?.auth.signOut({ scope: 'local' }).catch((e: unknown) => ({ error: e }))
+  if (result?.error) console.error('Orbit: logging out reported an error; forgetting the login anyway', result.error)
+  // Whatever supabase-js did, the login must not come back at the next start.
+  clearStoredLogin()
   applySession(null)
 }

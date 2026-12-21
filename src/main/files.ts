@@ -123,6 +123,12 @@ export class HistoryFile {
   /** Called when an app's history is forgotten (the sync feature forgets it in your account too). */
   readonly removeHooks: ((appId: string) => void)[] = []
 
+  /** Forget all history here (not in your account). */
+  clear(): void {
+    this.data = {}
+    this.saver.run()
+  }
+
   /** Entries visited after `at`, for every app (to send to your account). */
   since(at: number): { appId: string; url: string; title: string; at: number }[] {
     const out: { appId: string; url: string; title: string; at: number }[] = []

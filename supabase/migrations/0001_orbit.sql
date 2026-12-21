@@ -11,17 +11,31 @@ create table if not exists public.orbit_state (
 );
 
 -- Browsing history, per app (the suggestions in the command bar).
+create sequence if not exists public.orbit_history_seq;
+grant usage on sequence public.orbit_history_seq to authenticated;
 create table if not exists public.orbit_history (
   user_id uuid not null default auth.uid() references auth.users on delete cascade,
   app_id text not null,
   url text not null,
   title text not null default '',
   at bigint not null,
+  -- Goes up on every insert and update: computers read what changed after the last seq they saw, so visits
+  -- sent late (from a computer that was offline) still arrive.
+  seq bigint not null default nextval('public.orbit_history_seq'),
   primary key (user_id, app_id, url)
 );
-create index if not exists orbit_history_at on public.orbit_history (user_id, at);
+create index if not exists orbit_history_seq_idx on public.orbit_history (user_id, seq);
+
+create or replace function public.orbit_history_bump() returns trigger language plpgsql as $$
+begin
+  new.seq := nextval('public.orbit_history_seq');
+  return new;
+end $$;
+drop trigger if exists orbit_history_bump on public.orbit_history;
+create trigger orbit_history_bump before update on public.orbit_history for each row execute function public.orbit_history_bump();
 
 -- Your computers, where tabs can be sent.
+-- The id is made per account on each computer (logging in with another account makes another device).
 create table if not exists public.orbit_devices (
   id uuid primary key,
   user_id uuid not null default auth.uid() references auth.users on delete cascade,

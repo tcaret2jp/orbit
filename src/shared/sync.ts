@@ -44,8 +44,15 @@ export function emptyDoc(): SyncDoc {
   return { v: 1, apps: {}, spaces: {} }
 }
 
+/** JSON with object keys sorted: the database (jsonb) does not keep key order, so plain JSON cannot compare. */
+export function canon(v: unknown): string {
+  return JSON.stringify(v, (_k, x) =>
+    x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map((k) => [k, (x as Record<string, unknown>)[k]])) : x,
+  )
+}
+
 function same(a: unknown, b: unknown): boolean {
-  return JSON.stringify(a) === JSON.stringify(b)
+  return canon(a) === canon(b)
 }
 
 /** The synced part of a state, as plain data (without times). */
@@ -102,7 +109,7 @@ function newer<T>(a: Rec<T> | undefined, b: Rec<T> | undefined): Rec<T> | undefi
   if (a.t !== b.t) return a.t > b.t ? a : b
   // The same moment: a deletion wins, then the larger data, so every computer picks the same one.
   if (!!a.del !== !!b.del) return a.del ? a : b
-  return JSON.stringify(a.d) >= JSON.stringify(b.d) ? a : b
+  return canon(a.d) >= canon(b.d) ? a : b
 }
 
 function mergeMap<T>(a: Record<string, Rec<T>>, b: Record<string, Rec<T>>): Record<string, Rec<T>> {
