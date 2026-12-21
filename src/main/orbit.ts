@@ -723,7 +723,7 @@ export class Orbit {
         const p = screen.getCursorScreenPoint()
         const c = this.win.getContentBounds()
         const b = floatView.getBounds()
-        const inside = p.x >= c.x && p.x < c.x + b.width - 24 && p.y >= c.y + b.y && p.y < c.y + b.y + b.height
+        const inside = p.x >= c.x && p.x < c.x + b.width && p.y >= c.y + b.y && p.y < c.y + b.y + b.height
         away = inside ? 0 : away + 1
         if (away === 3) void floatView.webContents.executeJavaScript(`window.dispatchEvent(new Event('orbit-float-leave'))`).catch(() => {})
         // Should the slide-out never report back, take it away anyway.
@@ -891,8 +891,9 @@ export class Orbit {
     }
     const [w, h] = this.win.getContentSize()
     this.overlayView.setBounds({ x: 0, y: 0, width: w, height: h })
-    // The floating sidebar is flush with the left edge, with room on its right for its shadow.
-    this.floatView?.setBounds({ x: 0, y: TOP_BAR, width: Math.min(w, M.sidebarWidthFor(this.state.settings.sidebarWidth, w) + 24), height: Math.max(100, h - TOP_BAR) })
+    // The sliding sidebar is flush with the left edge and exactly as wide as the sidebar: no shadow to make room for,
+    // and nothing transparent over the page to catch its clicks.
+    this.floatView?.setBounds({ x: 0, y: TOP_BAR, width: Math.min(w, M.sidebarWidthFor(this.state.settings.sidebarWidth, w)), height: Math.max(100, h - TOP_BAR) })
     if (this.peek && this.overlay.kind === 'peek') {
       const f = this.peekRect()
       this.peek.view.setBounds({ x: f.x, y: f.y + PEEK_BAR, width: f.width, height: f.height - PEEK_BAR })

@@ -332,12 +332,11 @@ body.dark .favicon.letter { background: rgba(255, 255, 255, 0.2); }
 
 /* ---------- the hidden sidebar, slid in over the page (float view) ---------- */
 body.float { background: transparent !important; }
-/* Not a card floating over the page: the window's own frame reaching in. Same colour as the top bar and flush
-   with it and the left edge, so the top bar and the sidebar read as one surface; only the edge over the page
-   has a soft shadow. */
+/* Nothing floating: the sidebar itself slides in from the side. Same colour as the top bar and flush with it
+   and the left edge, with no shadow or corners; a hairline is all that parts it from the page. */
 .float-wrap { height: 100vh; display: inline-flex; padding: 0; }
-.float-wrap .sidebar { height: 100%; background: var(--space); border-radius: 0; padding-top: 2px; box-shadow: 1px 0 0 rgba(0, 0, 0, 0.06), 10px 0 24px -14px rgba(0, 0, 0, 0.28); }
-body.dark .float-wrap .sidebar { box-shadow: 1px 0 0 rgba(0, 0, 0, 0.3), 10px 0 24px -14px rgba(0, 0, 0, 0.5); }
+.float-wrap .sidebar { height: 100%; background: var(--space); border-radius: 0; padding-top: 2px; box-shadow: inset -1px 0 0 rgba(31, 42, 48, 0.1); }
+body.dark .float-wrap .sidebar { box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.12); }
 .spacebar button.icon.pin { position: absolute; right: 2px; bottom: 0; width: 28px; height: 28px; }
 .float-wrap .spacebar { position: relative; padding-left: 30px; padding-right: 30px; }
 .float-wrap.in { animation: float-in 0.22s cubic-bezier(0.2, 0.9, 0.3, 1) both; }
