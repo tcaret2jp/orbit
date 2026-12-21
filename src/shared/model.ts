@@ -34,7 +34,7 @@ export function defaultState(): State {
     activeSpaceId: space.id,
     activeView: {},
     splitView: {},
-    settings: { badgeStyle: 'dot', muteAll: false, sidebarWidth: 240, sidebarHidden: false },
+    settings: { badgeStyle: 'dot', muteAll: false, sidebarWidth: 240, sidebarHidden: false, autoUpdate: true },
   }
 }
 
@@ -70,6 +70,7 @@ export function patchSettings(current: Settings, patch: Partial<Settings>): Sett
   if (patch.badgeStyle === 'dot' || patch.badgeStyle === 'number') next.badgeStyle = patch.badgeStyle
   if (typeof patch.muteAll === 'boolean') next.muteAll = patch.muteAll
   if (typeof patch.sidebarHidden === 'boolean') next.sidebarHidden = patch.sidebarHidden
+  if (typeof patch.autoUpdate === 'boolean') next.autoUpdate = patch.autoUpdate
   if (typeof patch.sidebarWidth === 'number' && Number.isFinite(patch.sidebarWidth)) {
     next.sidebarWidth = Math.min(SIDEBAR_MAX, Math.max(SIDEBAR_MIN, Math.round(patch.sidebarWidth)))
   }

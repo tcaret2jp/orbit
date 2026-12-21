@@ -81,6 +81,51 @@ function DefaultBrowser() {
   )
 }
 
+/** Orbit's own updates, from the public releases repository. */
+function Updates({ state }: { state: State }) {
+  const snap = useOrbit()
+  const u = snap?.runtime.update
+  if (!u) return null
+  const status: Record<typeof u.status, string> = {
+    idle: '',
+    checking: '確認しています…',
+    upToDate: '最新です。',
+    downloading: `${u.version} をダウンロードしています…`,
+    ready: `${u.version} の準備ができました。再起動すると入れ替わります（そのまま終了しても次から ${u.version} です）。`,
+    error: `うまくいきませんでした：${u.error ?? ''}`,
+    unsupported: 'この Orbit は自動ではアップデートできません（アプリケーションフォルダに入れた Orbit だけが入れ替えられます）。',
+  }
+  return (
+    <section class="settings-section">
+      <h2>アップデート</h2>
+      <p class="note">
+        今のバージョン：{u.current}
+        {u.checkedAt ? `（${new Date(u.checkedAt).toLocaleString('ja-JP')} に確認）` : ''}
+      </p>
+      {status[u.status] && <p class="note">{status[u.status]}</p>}
+      {u.status === 'ready' ? (
+        <button type="button" onClick={() => send({ type: 'restartToUpdate' })}>
+          再起動してアップデート
+        </button>
+      ) : u.status === 'unsupported' ? (
+        <button type="button" class="link" onClick={() => send({ type: 'openReleases' })}>
+          リリースのページを開く
+        </button>
+      ) : (
+        <button type="button" disabled={u.status === 'checking' || u.status === 'downloading'} onClick={() => send({ type: 'checkUpdate' })}>
+          今すぐ確認
+        </button>
+      )}
+      {u.status !== 'unsupported' && (
+        <label class="check">
+          <input type="checkbox" checked={state.settings.autoUpdate} onChange={(e) => send({ type: 'settings', patch: { autoUpdate: (e.target as HTMLInputElement).checked } })} />
+          ときどき自動で確認して、新しいバージョンを用意しておく
+        </label>
+      )}
+    </section>
+  )
+}
+
 export function SettingsPanel({ state }: { state: State }) {
   const s = state.settings
   const patch = (p: Partial<State['settings']>) => send({ type: 'settings', patch: p })
@@ -115,6 +160,7 @@ export function SettingsPanel({ state }: { state: State }) {
       </section>
       <DefaultBrowser />
       <Extensions />
+      <Updates state={state} />
       <section class="settings-section">
         <h2>ショートカット</h2>
         <p class="note">⌘T（Control+T でも）でコマンドバー。アプリ・タブ・履歴を探し、URL や検索語はどこで開くかを選べます。orbit://settings でこの画面。</p>

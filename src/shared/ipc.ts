@@ -44,6 +44,10 @@ export type Command =
   | { type: 'openBrowserSettings' }
   /** While the sidebar is hidden: slide it in over the page (pointer at the left edge), or put it away. */
   | { type: 'floatSidebar'; show: boolean }
+  /** Orbit's own updates: look now, install the downloaded one (restarting), or open the releases page. */
+  | { type: 'checkUpdate' }
+  | { type: 'restartToUpdate' }
+  | { type: 'openReleases' }
 
 export interface InitPayload {
   state: State

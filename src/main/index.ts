@@ -7,6 +7,8 @@ import { noteLaunch } from './launchlog'
 import { buildMenu } from './menu'
 import { setupNotifications } from './notifications'
 import { setupExtensions } from './extensions'
+import { checkInstall } from './install'
+import { checkForUpdate, onUpdateChange, openReleasesPage, restartToUpdate, setupUpdater, updateInfo } from './updater'
 
 let orbit: Orbit | undefined
 /** Links that came before the window was ready (Orbit started by a clicked link). */
@@ -62,13 +64,31 @@ function start(): void {
   buildMenu(orbit)
   setupNotifications(orbit)
   setupExtensions(orbit)
+  connectUpdater(orbit)
   orbit.start()
   for (const url of early.splice(0)) orbit.askWhere(url)
   selfTest(orbit)
 }
 
+/** Show the updater's state in this window, and take its commands. */
+function connectUpdater(o: Orbit): void {
+  o.runtimeExtras.push(() => ({ update: updateInfo() }))
+  const stop = onUpdateChange(() => o.refreshRuntime())
+  o.disposeHooks.push(stop)
+  const previous = o.extraCommands
+  o.extraCommands = (cmd) => {
+    if (cmd.type === 'checkUpdate') void checkForUpdate()
+    else if (cmd.type === 'restartToUpdate') restartToUpdate()
+    else if (cmd.type === 'openReleases') openReleasesPage()
+    else previous(cmd)
+  }
+  setupUpdater(() => !orbit || orbit.win.isDestroyed() || orbit.state.settings.autoUpdate)
+}
+
 if (!app.requestSingleInstanceLock()) {
   app.quit()
+} else if (checkInstall()) {
+  // A reinstalled Orbit: the old data is gone and Orbit is starting again on an empty folder.
 } else {
   app.on('second-instance', (_e, argv) => {
     const link = linkIn(argv)

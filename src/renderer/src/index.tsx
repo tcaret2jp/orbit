@@ -346,6 +346,7 @@ function Sidebar({ snap, floating = false }: { snap: Snapshot; floating?: boolea
         })}
       </div>
 
+      <UpdateNote />
       <SpaceBar state={state} />
       {!floating && <Resizer width={width} />}
     </div>
@@ -397,6 +398,18 @@ function Resizer({ width }: { width: number }) {
       onLostPointerCapture={(e) => e.pointerId === drag.current?.pointer && end(e.currentTarget as HTMLElement)}
       onDblClick={() => apply(240)}
     />
+  )
+}
+
+/** A downloaded update waits for a restart: a small note above the spaces. */
+function UpdateNote() {
+  const snap = useOrbit()
+  const u = snap?.runtime.update
+  if (u?.status !== 'ready') return null
+  return (
+    <button class="update-note" title="再起動して新しいバージョンにする" onClick={() => send({ type: 'restartToUpdate' })}>
+      再起動してアップデート（{u.version}）
+    </button>
   )
 }
 

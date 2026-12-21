@@ -11,7 +11,8 @@
     "preview": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
-    "build:mac": "electron-vite build && electron-builder --mac --arm64"
+    "build:mac": "electron-vite build && electron-builder --mac --arm64 --publish never",
+    "release:mac": "bash scripts/release-mac.sh"
   },
   "dependencies": {
     "electron-chrome-extensions": "^4.10.0",

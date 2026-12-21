@@ -47,6 +47,8 @@ export interface Settings {
   sidebarWidth: number
   /** Hidden: the toolbar (with the URL) goes across the top, and the sidebar slides in only while you point at the left edge. */
   sidebarHidden: boolean
+  /** Look for a new version of Orbit now and then, and get it ready to install. */
+  autoUpdate: boolean
 }
 
 export interface State {
@@ -97,6 +99,22 @@ export interface RuntimeState {
   defaultBrowser: boolean
   /** The window's content width, so every part of the UI can fit itself to it. */
   windowWidth: number
+  /** Orbit's own updates (set by the updater). */
+  update?: UpdateInfo
+}
+
+export interface UpdateInfo {
+  /** The running version. */
+  current: string
+  /**
+   * - unsupported: this copy cannot update itself (development, or not in an Applications folder).
+   * - ready: `version` is downloaded and installs when you restart (or quit) Orbit.
+   */
+  status: 'idle' | 'checking' | 'upToDate' | 'downloading' | 'ready' | 'error' | 'unsupported'
+  /** The newer version found. */
+  version?: string
+  error?: string
+  checkedAt?: number
 }
 
 export interface Rect {

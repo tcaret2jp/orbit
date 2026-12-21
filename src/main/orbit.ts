@@ -121,6 +121,8 @@ export class Orbit {
   readonly selectHooks: ((view: WebContentsView | undefined) => void)[] = []
   /** Called when the window goes away, so features can let go of timers and watchers. */
   readonly disposeHooks: (() => void)[] = []
+  /** Runtime info added by features (account, updates), merged into what the UI gets. */
+  readonly runtimeExtras: (() => Partial<RuntimeState>)[] = []
 
   constructor(opts: { quiet?: boolean } = {}) {
     const isMac = process.platform === 'darwin'
@@ -990,7 +992,13 @@ export class Orbit {
       floating: this.floating,
       windowWidth: this.win.isDestroyed() ? 0 : this.win.getContentSize()[0],
       defaultBrowser: isDefaultBrowser(),
+      ...Object.assign({}, ...this.runtimeExtras.map((f) => f())),
     }
+  }
+
+  /** A feature's runtime info changed: send it to the UI. */
+  refreshRuntime(): void {
+    if (!this.disposed) this.scheduleRuntime()
   }
 
   private extensionsVersion = 0

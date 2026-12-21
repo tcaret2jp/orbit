@@ -211,7 +211,7 @@ describe('settings', () => {
 
   it('drops the old theme and toolbar settings from a saved state', () => {
     const saved = { ...M.defaultState(), settings: { ...M.defaultState().settings, theme: 'cosmos', topBar: false } }
-    expect(Object.keys(M.normalize(saved).settings).sort()).toEqual(['badgeStyle', 'muteAll', 'sidebarHidden', 'sidebarWidth'])
+    expect(Object.keys(M.normalize(saved).settings).sort()).toEqual(['autoUpdate', 'badgeStyle', 'muteAll', 'sidebarHidden', 'sidebarWidth'])
   })
 
   it('shrinks the sidebar in a narrow window but keeps the saved width', () => {

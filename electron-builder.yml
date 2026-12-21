@@ -18,6 +18,9 @@ mac:
   target:
     - target: dmg
       arch: [arm64]
+    # The zip is what Orbit downloads to update itself (see src/main/updater.ts).
+    - target: zip
+      arch: [arm64]
 linux:
   target: [AppImage]
 # Orbit can be the default browser: it takes web links (and HTML files) and asks where to open them.
@@ -25,3 +28,10 @@ protocols:
   - name: Web
     schemes: [http, https]
     role: Viewer
+# Releases go to a public repository (the code stays private). This makes electron-builder write latest-mac.yml,
+# the feed Orbit reads; scripts/release-mac.sh uploads it with the zip and dmg.
+publish:
+  provider: github
+  owner: tcaret2jp
+  repo: orbit-releases
+  releaseType: draft
