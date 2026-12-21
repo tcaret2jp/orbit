@@ -292,12 +292,14 @@ function Sidebar({ snap, floating = false }: { snap: Snapshot; floating?: boolea
 
       {/* Favorites are one pool shared by every space, so the shelf stays even when empty and takes a drop. */}
       {state.favoriteIds.length === 0 ? (
-        <div class="favorites empty" {...drag('favorites', null, 0)}>
-          {[0, 1, 2].map((i) => (
-            <span key={i} class="slot">
-              <Icon name="star" size={15} />
-            </span>
-          ))}
+        <div class="pin-box" {...drag('favorites', null, 0)}>
+          <Icon name="star" size={18} />
+          <strong>Pin to Favorites</strong>
+          <p>
+            ドラッグしたアプリは
+            <br />
+            すべてのスペースで使えます
+          </p>
         </div>
       ) : (
         <div class="favorites" {...drag('favorites', null, state.favoriteIds.length)}>

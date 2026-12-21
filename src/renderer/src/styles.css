@@ -65,16 +65,21 @@ browser-action-list.extensions::part(action):hover { background-color: var(--hov
 .tile:hover { background: rgba(255, 255, 255, 0.5); }
 .tile.on { background: var(--glass-strong); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08); }
 .tile .badge { position: absolute; top: 5px; right: 6px; }
-/* No favorites yet: empty tiles with a faint star, the same size as real ones, waiting for a drop. */
-.favorites.empty .slot { height: 56px; border-radius: 12px; border: 1.5px dashed rgba(31, 42, 48, 0.18); display: flex; align-items: center; justify-content: center; color: var(--ink-soft); opacity: 0.6; }
-.favorites.empty[data-over] { box-shadow: none; }
-.favorites.empty[data-over] .slot { border-color: var(--ink-soft); background: var(--hover); opacity: 1; }
+/* No favorites yet: one dashed box, "Pin to Favorites", waiting for a drop. */
+.pin-box { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 14px 12px; border: 1.5px dashed rgba(31, 42, 48, 0.22); border-radius: 12px; text-align: center; transition: background-color 0.15s, border-color 0.15s; }
+.pin-box > * { pointer-events: none; }
+.pin-box svg { color: var(--ink-soft); }
+.pin-box strong { font-size: 13px; font-weight: 600; }
+.pin-box p { margin: 0; font-size: 11.5px; line-height: 1.45; color: var(--ink-soft); }
+/* An app dragged over it: the dashed line turns solid and the box lights up. */
+.pin-box[data-over] { box-shadow: none; border-style: solid; border-color: rgba(31, 42, 48, 0.55); background: rgba(255, 255, 255, 0.4); }
 /* Changing space: only the space's own list slides; the favorites above do not move. */
 .scroll.from-right { animation: space-from-right 0.26s cubic-bezier(0.2, 0.8, 0.3, 1); }
 .scroll.from-left { animation: space-from-left 0.26s cubic-bezier(0.2, 0.8, 0.3, 1); }
 @keyframes space-from-right { from { opacity: 0; transform: translateX(28px); } }
 @keyframes space-from-left { from { opacity: 0; transform: translateX(-28px); } }
-body.dark .favorites.empty .slot { border-color: rgba(255, 255, 255, 0.26); }
+body.dark .pin-box { border-color: rgba(255, 255, 255, 0.28); }
+body.dark .pin-box[data-over] { border-color: rgba(255, 255, 255, 0.7); background: rgba(255, 255, 255, 0.14); }
 
 .scroll { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 1px; margin: 0 -2px; padding: 0 2px; }
 .scroll::-webkit-scrollbar { width: 0; }
