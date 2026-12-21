@@ -1,7 +1,7 @@
 {
   "name": "orbit",
   "productName": "Orbit",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "Web apps in spaces, with an Arc-style sidebar",
   "main": "./out/main/index.js",
