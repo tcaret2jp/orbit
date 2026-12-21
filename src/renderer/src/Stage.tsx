@@ -97,7 +97,7 @@ function ringPath(rx: number, ry: number, half: 'back' | 'front'): string {
 }
 
 /** After this long with no pointer or key in the window, the Orbit screen stops moving. */
-const REST_AFTER_MS = 20000
+const REST_AFTER_MS = 8000
 
 /**
  * True while nobody is looking at the Orbit screen: the window is in the background, or nothing has
