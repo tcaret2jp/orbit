@@ -332,12 +332,17 @@ body.dark .favicon.letter { background: rgba(255, 255, 255, 0.2); }
 
 /* ---------- the hidden sidebar, slid in over the page (float view) ---------- */
 body.float { background: transparent !important; }
-.float-wrap { height: 100vh; display: inline-flex; padding: 0 0 8px; }
-.float-wrap .sidebar { height: 100%; background: var(--space); border-radius: 0 12px 12px 0; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.22), 0 0 0 1px rgba(0, 0, 0, 0.06); padding-top: 8px; }
-.float-wrap.in { animation: float-in 0.22s cubic-bezier(0.2, 0.9, 0.3, 1) both; }
+/* A card over the page, on the same edges as the page (8px from the left and the bottom, level with its top) and
+   with the same corners, so it reads as part of the window rather than a panel stuck on. */
+.float-wrap { height: 100vh; display: inline-flex; padding: 0 0 8px 8px; }
+.float-wrap .sidebar { height: 100%; background: var(--space); border-radius: 9px; padding-top: 10px; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.38), 0 0 0 0.5px rgba(0, 0, 0, 0.08), 0 4px 12px rgba(0, 0, 0, 0.08), 0 18px 44px rgba(0, 0, 0, 0.14); }
+body.dark .float-wrap .sidebar { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12), 0 0 0 0.5px rgba(0, 0, 0, 0.3), 0 4px 12px rgba(0, 0, 0, 0.2), 0 18px 44px rgba(0, 0, 0, 0.3); }
+.spacebar button.icon.pin { position: absolute; right: 2px; bottom: 0; width: 28px; height: 28px; }
+.float-wrap .spacebar { position: relative; padding-left: 30px; padding-right: 30px; }
+.float-wrap.in { animation: float-in 0.24s cubic-bezier(0.2, 0.9, 0.3, 1) both; }
 .float-wrap.out { animation: float-out 0.18s ease-in both; }
-@keyframes float-in { from { transform: translateX(-100%); } }
-@keyframes float-out { to { transform: translateX(-105%); } }
+@keyframes float-in { from { transform: translateX(calc(-100% - 8px)); opacity: 0.6; } }
+@keyframes float-out { to { transform: translateX(calc(-100% - 12px)); opacity: 0.6; } }
 
 /* ---------- fitting any window width ----------
    Page views are drawn above this UI, so nothing may spill out of the sidebar or the top bar: it would be hidden

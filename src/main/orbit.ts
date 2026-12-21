@@ -891,8 +891,8 @@ export class Orbit {
     }
     const [w, h] = this.win.getContentSize()
     this.overlayView.setBounds({ x: 0, y: 0, width: w, height: h })
-    // Room on the right of the floating sidebar for its shadow.
-    this.floatView?.setBounds({ x: 0, y: TOP_BAR, width: Math.min(w, M.sidebarWidthFor(this.state.settings.sidebarWidth, w) + 24), height: Math.max(100, h - TOP_BAR) })
+    // The floating sidebar sits PAD in from the left (like the page) with room on its right for its shadow.
+    this.floatView?.setBounds({ x: 0, y: TOP_BAR, width: Math.min(w, M.sidebarWidthFor(this.state.settings.sidebarWidth, w) + PAD + 24), height: Math.max(100, h - TOP_BAR) })
     if (this.peek && this.overlay.kind === 'peek') {
       const f = this.peekRect()
       this.peek.view.setBounds({ x: f.x, y: f.y + PEEK_BAR, width: f.width, height: f.height - PEEK_BAR })

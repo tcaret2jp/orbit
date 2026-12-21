@@ -67,7 +67,7 @@ function urlOf(snap: Snapshot): string {
 
 function SidebarToggle({ pin }: { pin?: boolean }) {
   return (
-    <button class="icon" title={pin ? 'サイドバーを固定する (⌘S)' : 'サイドバーを隠す・出す (⌘S)'} onClick={() => send({ type: 'toggleSidebar' })}>
+    <button class={`icon ${pin ? 'pin' : ''}`} title={pin ? 'サイドバーを固定する (⌘S)' : 'サイドバーを隠す・出す (⌘S)'} onClick={() => send({ type: 'toggleSidebar' })}>
       <Icon name="sidebar" />
     </button>
   )
@@ -248,11 +248,8 @@ function Sidebar({ snap, floating = false }: { snap: Snapshot; floating?: boolea
 
   return (
     <div class={`sidebar ${isMac && !floating ? 'mac' : ''} ${floating ? 'floating' : ''}`} style={{ width: `${width}px` }} onWheel={onWheel}>
-      {floating ? (
-        <div class="topbar">
-          <SidebarToggle pin />
-        </div>
-      ) : (
+      {/* Floating, the top bar keeps the controls and the URL; the pin sits in the space bar at the bottom instead. */}
+      {!floating && (
         <>
           <div class="topbar">
             {/* Like Arc: sidebar, back, forward, reload, always all four (Split View is ⌘⇧= and in the top bar). */}
@@ -368,7 +365,7 @@ function Sidebar({ snap, floating = false }: { snap: Snapshot; floating?: boolea
       </div>
 
       <UpdateNote />
-      <SpaceBar state={state} />
+      <SpaceBar state={state} pin={floating} />
       {!floating && <Resizer width={width} />}
     </div>
   )
@@ -434,7 +431,7 @@ function UpdateNote() {
   )
 }
 
-function SpaceBar({ state }: { state: State }) {
+function SpaceBar({ state, pin = false }: { state: State; pin?: boolean }) {
   return (
     <div class="spacebar">
       {state.spaces.map((s, i) => (
@@ -454,6 +451,7 @@ function SpaceBar({ state }: { state: State }) {
       <button class="space add" title="スペースを追加 (⌘G)" onClick={() => send({ type: 'openOverlay', mode: { kind: 'addSpace' } })}>
         <Icon name="plus" size={15} />
       </button>
+      {pin && <SidebarToggle pin />}
     </div>
   )
 }
