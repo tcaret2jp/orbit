@@ -488,7 +488,7 @@ export class ExtensionApi {
   private main(): BrowserWindow | undefined {
     const o = this.host.orbit()
     // An app you removed while Orbit runs: its extensions have no window any more.
-    return o && !o.win.isDestroyed() && o.state.apps[this.host.appId] ? o.win : undefined
+    return o && !o.win.isDestroyed() && M.loginApp(o.state, this.host.appId) ? o.win : undefined
   }
 
   private installed = (id: string): boolean => !!this.session.extensions.getExtension(id)

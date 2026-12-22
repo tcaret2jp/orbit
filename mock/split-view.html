@@ -1,0 +1,800 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1180">
+<title>Orbit mock: サイドバーとつながる Split View</title>
+<style>
+:root {
+  --ink: #1f2a30; --ink-soft: rgba(31, 42, 48, 0.6);
+  --glass: rgba(255, 255, 255, 0.38); --glass-strong: rgba(255, 255, 255, 0.9); --hover: rgba(255, 255, 255, 0.24);
+  --space: #dcd6f7; --accent: #5d66e8;
+  --ease: cubic-bezier(0.2, 0.8, 0.3, 1);
+  font-family: -apple-system, BlinkMacSystemFont, 'Hiragino Sans', 'Noto Sans JP', system-ui, sans-serif;
+  font-size: 13px; color: var(--ink);
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; overflow: hidden; user-select: none; -webkit-user-select: none; }
+body { background: #2a2a33; display: flex; flex-direction: column; padding: 20px 20px 0; }
+button { font: inherit; color: inherit; border: 0; background: none; padding: 0; cursor: default; }
+button:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+svg { display: block; flex: none; }
+
+/* Outside the app: jumps between the two screenshots and the plain state. */
+.scenes { flex: none; height: 56px; display: flex; align-items: center; justify-content: center; gap: 6px; }
+.scenes button { height: 30px; padding: 0 14px; border-radius: 15px; color: rgba(255, 255, 255, 0.72); display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.scenes button:hover { color: #fff; background: rgba(255, 255, 255, 0.1); }
+
+.win { position: relative; flex: 1; min-height: 0; border-radius: 12px; background: var(--space); display: flex; overflow: hidden; box-shadow: 0 18px 40px rgba(0, 0, 0, 0.35); }
+
+/* ---------- sidebar (same values as styles.css) ---------- */
+.sidebar { width: 250px; flex: none; display: flex; flex-direction: column; gap: 12px; padding: 10px; }
+.topbar { display: flex; align-items: center; gap: 4px; height: 28px; }
+.lights { display: flex; gap: 8px; padding: 0 10px 0 6px; }
+.lights i { width: 12px; height: 12px; border-radius: 50%; background: rgba(31, 42, 48, 0.18); }
+.grow { flex: 1; }
+.icon { width: 28px; height: 28px; border-radius: 7px; display: inline-flex; align-items: center; justify-content: center; opacity: 0.8; flex: none; }
+.icon:hover { background: rgba(255, 255, 255, 0.4); opacity: 1; }
+.urlbar { height: 40px; border-radius: 12px; background: var(--glass); display: flex; align-items: center; padding: 0 6px 0 12px; font-size: 15px; font-weight: 500; }
+.label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.favorites { position: relative; display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.tile { height: 52px; border-radius: 12px; background: var(--glass); display: flex; align-items: center; justify-content: center; transition: background 0.15s; }
+.tile:hover { background: rgba(255, 255, 255, 0.5); }
+.list { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; margin: 0 -10px; padding: 0 10px; position: relative; }
+.list::-webkit-scrollbar { width: 0; }
+.space-name { padding: 6px 8px; color: var(--ink-soft); font-weight: 500; }
+.list.from-right { animation: from-right 0.26s var(--ease); }
+.list.from-left { animation: from-left 0.26s var(--ease); }
+@keyframes from-right { from { opacity: 0; transform: translateX(28px); } }
+@keyframes from-left { from { opacity: 0; transform: translateX(-28px); } }
+.spacebar { flex: none; display: flex; justify-content: center; gap: 4px; }
+.space { width: 30px; height: 30px; border-radius: 7px; font-size: 16px; opacity: 0.45; }
+.space:hover { opacity: 0.8; background: var(--hover); }
+.space.on { opacity: 1; background: var(--glass); }
+.scenes i { width: 1px; height: 18px; margin: 0 8px; background: rgba(255, 255, 255, 0.2); }
+.divider { height: 1px; background: rgba(31, 42, 48, 0.12); margin: 6px 8px; flex: none; }
+.row { position: relative; flex: none; display: flex; align-items: center; gap: 12px; padding: 0 10px; height: 38px; border-radius: 10px; font-size: 14.5px; font-weight: 500; }
+.row:hover { background: var(--hover); }
+.row.on, .tile.on { background: var(--glass-strong); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08); }
+/* ---------- the proposal, 4: folders. Two-tone icons and a 20px step in, after Arc; an open folder's name stays on top while its contents scroll. ---------- */
+.list > .in { margin-left: 20px; }
+.folder > svg { margin: 0 -2px 0 -1px; }
+.folder .back { fill: color-mix(in srgb, var(--accent) 38%, #fff); }
+.folder .front { fill: var(--accent); }
+.folder[aria-expanded="true"] { position: sticky; top: 0; z-index: 2; background: var(--space); }
+.folder[aria-expanded="true"]:hover { background: color-mix(in srgb, #fff 24%, var(--space)); }
+.folder .label { font-weight: 600; }
+.folder input { flex: 1; min-width: 0; font: inherit; font-weight: 600; color: inherit; border: 0; outline: 0; margin: 0 -6px; padding: 3px 6px; border-radius: 6px; background: #fff; box-shadow: 0 0 0 2px var(--accent); }
+.space-name { display: flex; align-items: center; }
+.space-name .icon { opacity: 0; margin: -4px -4px -4px auto; }
+.list:hover .space-name .icon, .space-name .icon:focus-visible { opacity: 0.8; }
+.menu { position: fixed; z-index: 40; min-width: 168px; padding: 5px; border-radius: 10px; background: #fff; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.2), 0 0 0 0.5px rgba(0, 0, 0, 0.12); display: flex; flex-direction: column; }
+.menu button { height: 30px; padding: 0 10px; border-radius: 6px; text-align: left; }
+.menu button:hover { background: var(--accent); color: #fff; }
+/* A pinned app that is showing in one of the panes. */
+.row.in-split, .tile.in-split { background: rgba(255, 255, 255, 0.58); }
+.x { width: 22px; height: 22px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; opacity: 0; flex: none; }
+.x:hover { background: rgba(31, 42, 48, 0.1); }
+.row:hover .x { opacity: 0.8; }
+
+/* ---------- the proposal, 1: one Split View = one row, a miniature of the panes ---------- */
+.group { position: relative; flex: none; height: 42px; border-radius: 12px; display: flex; gap: 3px; padding: 3px; transition: background 0.18s; }
+.group.on { background: rgba(255, 255, 255, 0.42); }
+.group:not(.on):hover { background: var(--hover); }
+.seg { position: relative; min-width: 34px; flex-basis: 0; border-radius: 9px; display: flex; align-items: center; justify-content: flex-start; gap: 8px; padding: 0 8px; font-size: 13.5px; font-weight: 500; transition: background 0.18s, box-shadow 0.18s; }
+.seg .label { display: none; }
+.group.two .seg .label { display: block; }
+.group.on .seg { background: rgba(255, 255, 255, 0.4); }
+/* Resting: only hairlines between the icons, so the set reads as one thing that is not on screen. */
+.group:not(.on) .seg + .seg::before { content: ''; position: absolute; left: -2px; top: 10px; bottom: 10px; width: 1px; background: rgba(31, 42, 48, 0.16); }
+.group.on .seg.focus { background: #fff; box-shadow: 0 0 0 2px var(--accent); }
+.group.on .seg.linked:not(.focus) { background: rgba(255, 255, 255, 0.85); }
+.seg.blank { border: 1.5px dashed rgba(31, 42, 48, 0.3); }
+.group.on .seg.blank.focus { border-color: transparent; }
+.seg .x { position: absolute; right: 3px; top: 50%; margin-top: -10px; width: 20px; height: 20px; background: #fff; box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.15); }
+.seg:hover .x { opacity: 1; }
+.seg .x:hover { background: #ececf4; }
+.seg.lifted, .row.lifted, .tile.lifted, .group.lifted { opacity: 0.35; }
+/* The whole Split View is moved by the dots in the margin beside it. */
+.handle { position: absolute; left: -10px; top: 0; bottom: 0; width: 11px; display: flex; align-items: center; justify-content: center; color: var(--ink-soft); opacity: 0; transition: opacity 0.15s; cursor: grab; }
+.group:hover .handle { opacity: 1; }
+.slot { position: absolute; height: 3px; left: 14px; right: 14px; margin-top: -1.5px; border-radius: 2px; background: var(--accent); pointer-events: none; z-index: 3; }
+.slot.v { width: 3px; height: auto; right: auto; margin: 0 0 0 -1.5px; }
+.group .insert { position: absolute; top: 5px; bottom: 5px; width: 3px; margin-left: -1.5px; border-radius: 2px; background: var(--accent); z-index: 2; pointer-events: none; }
+.row.join { box-shadow: inset 0 0 0 2px var(--accent); }
+
+.fav { width: 18px; height: 18px; flex: none; border-radius: 4px; display: inline-flex; align-items: center; justify-content: center; color: #fff; font-size: 11px; font-weight: 700; line-height: 1; overflow: hidden; }
+.tile .fav { width: 22px; height: 22px; border-radius: 5px; font-size: 13px; }
+
+/* ---------- the proposal, 2: the panes ---------- */
+.stage { position: relative; flex: 1; min-width: 0; margin: 10px 10px 10px 0; }
+.pane { position: absolute; top: 0; bottom: 0; border-radius: 10px; background: #fff; overflow: hidden; display: flex; flex-direction: column; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12); transition: left 0.28s var(--ease), width 0.28s var(--ease), opacity 0.2s; }
+.stage.still .pane { transition: none; }
+.pane.enter { animation: enter 0.28s var(--ease); }
+@keyframes enter { from { opacity: 0; transform: scale(0.96); } }
+.pane::after { content: ''; position: absolute; inset: 0; border-radius: 10px; pointer-events: none; z-index: 3; box-shadow: inset 0 0 0 0 var(--accent); transition: box-shadow 0.16s; }
+.pane.focus::after { box-shadow: inset 0 0 0 2.5px var(--accent); }
+.pane.linked:not(.focus)::after { box-shadow: inset 0 0 0 2.5px color-mix(in srgb, var(--accent) 38%, transparent); }
+.pane.solo::after { box-shadow: none; }
+.pane.lifted { opacity: 0.45; }
+.bar { flex: none; height: 38px; display: grid; grid-template-columns: 1fr minmax(0, auto) 1fr; align-items: center; padding: 0 6px; background: #f8f8fb; border-bottom: 1px solid rgba(31, 42, 48, 0.07); }
+.pane.solo .bar { display: none; }
+.bar .icon:hover { background: rgba(31, 42, 48, 0.08); }
+.bar .host { padding: 5px 8px; border-radius: 7px; font-weight: 500; color: var(--ink-soft); }
+.pane.focus .bar .host { color: var(--ink); }
+.bar .end { display: flex; justify-content: flex-end; }
+.bar .start { display: flex; }
+/* Only the focused pane carries the full set, so the eye finds it without reading. */
+.pane:not(.focus) .bar .act { display: none; }
+.pane.dark .bar { background: #161616; color: #f1f1f1; border-color: #262626; }
+.pane.dark .bar .host { color: rgba(255, 255, 255, 0.62); }
+.pane.dark.focus .bar .host { color: #fff; }
+.pane.dark .bar .icon:hover { background: rgba(255, 255, 255, 0.14); }
+.pane.blank { background: rgba(255, 255, 255, 0.34); box-shadow: none; }
+.pane.blank .bar { background: transparent; border-color: transparent; }
+.pane.blank .bar .nav { visibility: hidden; }
+.body { flex: 1; min-height: 0; overflow: hidden auto; container-type: inline-size; }
+.body::-webkit-scrollbar { width: 0; }
+
+.grip { position: absolute; top: 0; bottom: 0; width: 10px; cursor: col-resize; z-index: 4; display: flex; align-items: center; justify-content: center; touch-action: none; }
+.grip::after { content: ''; width: 4px; height: 36px; border-radius: 2px; background: rgba(31, 42, 48, 0.2); transition: height 0.18s, background 0.18s; }
+.grip:hover::after, .grip.held::after { height: 72px; background: var(--accent); }
+.gap { position: absolute; top: 0; bottom: 0; border-radius: 10px; border: 2px dashed var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); display: none; align-items: center; justify-content: center; }
+.ghost { position: fixed; z-index: 50; pointer-events: none; left: 0; top: 0; height: 38px; padding: 0 14px 0 10px; border-radius: 10px; background: #fff; box-shadow: 0 10px 28px rgba(20, 20, 60, 0.28); display: flex; align-items: center; gap: 10px; font-weight: 500; font-size: 14px; max-width: 220px; }
+body.dragging, body.dragging * { cursor: grabbing !important; }
+body.sizing, body.sizing * { cursor: col-resize !important; }
+
+/* ---------- the proposal, 3: choosing what goes in the new pane ---------- */
+.command { position: absolute; z-index: 20; width: 520px; padding: 10px; border-radius: 18px; background: rgba(251, 251, 253, 0.96); box-shadow: 0 30px 80px rgba(20, 20, 60, 0.3), 0 4px 14px rgba(20, 20, 60, 0.12); animation: pop 0.18s var(--ease); }
+@keyframes pop { from { opacity: 0; transform: translateY(6px) scale(0.97); } }
+.command .field { display: flex; align-items: center; gap: 12px; padding: 6px 12px 12px; color: #777; }
+.command input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; font: inherit; font-size: 19px; font-weight: 500; color: #1d1d22; }
+.command input::placeholder { color: #8f8f9c; font-weight: 400; }
+.results { border-top: 1px solid rgba(0, 0, 0, 0.07); padding-top: 8px; display: flex; flex-direction: column; gap: 2px; }
+.result { display: flex; align-items: center; gap: 12px; width: 100%; padding: 0 12px; height: 44px; border-radius: 11px; font-size: 14.5px; font-weight: 500; color: #24242b; text-align: left; }
+.result .go { color: #747480; font-size: 12px; display: flex; align-items: center; gap: 8px; font-weight: 500; }
+.result.on { background: var(--accent); color: #fff; }
+.result.on .go { color: #fff; }
+.set { display: flex; gap: 2px; padding: 3px; border-radius: 8px; background: #fff; box-shadow: 0 0 0 1px rgba(31, 42, 48, 0.1); margin-left: -4px; }
+
+/* ---------- stand-in pages ---------- */
+.yt { background: #0f0f0f; color: #f1f1f1; min-height: 100%; padding: 12px 16px; }
+.yt .head, .shop .head { display: flex; align-items: center; gap: 10px; }
+.yt .logo { font-size: 17px; font-weight: 700; letter-spacing: -0.04em; display: flex; align-items: center; gap: 6px; }
+.yt .find { flex: 1; height: 32px; border-radius: 16px; background: #222; padding: 0 14px; line-height: 32px; color: #bbb; max-width: 380px; margin: 0 auto; overflow: hidden; white-space: nowrap; }
+.chips { display: flex; gap: 8px; margin: 14px 0; overflow: hidden; }
+.chips span { flex: none; padding: 6px 11px; border-radius: 8px; background: #272727; }
+.chips span:first-child { background: #f1f1f1; color: #0f0f0f; }
+.vids { display: grid; grid-template-columns: 1fr; gap: 20px 14px; }
+@container (min-width: 520px) { .vids { grid-template-columns: 1fr 1fr; } }
+@container (min-width: 820px) { .vids { grid-template-columns: 1fr 1fr 1fr; } }
+.thumb { aspect-ratio: 16 / 9; border-radius: 10px; margin-bottom: 9px; display: flex; align-items: flex-end; justify-content: flex-end; padding: 7px; font-size: 11px; font-weight: 600; }
+.thumb span { background: rgba(0, 0, 0, 0.72); padding: 2px 5px; border-radius: 4px; color: #fff; }
+.vids b { display: block; font-weight: 600; font-size: 14px; line-height: 1.45; }
+.vids small { color: #aaa; font-size: 12px; }
+.ap { text-align: center; color: #1d1d1f; }
+.ap nav { height: 40px; background: #f5f5f7; display: flex; align-items: center; justify-content: space-around; font-size: 12px; overflow: hidden; }
+.ap section { padding: 38px 20px; background: #f5f5f7; margin-bottom: 12px; }
+.ap h2 { margin: 0 0 6px; font-size: clamp(22px, 7cqw, 40px); line-height: 1.25; text-wrap: balance; }
+.ap p { margin: 0 0 16px; font-size: 15px; }
+.pill { display: inline-block; padding: 8px 16px; border-radius: 18px; background: #0071e3; color: #fff; }
+.gift { width: 140px; height: 140px; margin: 0 auto 24px; border-radius: 34px; background: linear-gradient(#fff, #fff) center / 12px 100% no-repeat, linear-gradient(#fff, #fff) center / 100% 12px no-repeat, conic-gradient(#ea93cf 25%, #d9472f 0 50%, #7b1734 0 75%, #e2562f 0); }
+.phone { width: 120px; height: 150px; margin: 10px auto -38px; border-radius: 24px 24px 0 0; background: linear-gradient(160deg, #7a3844, #401b24); }
+.shop .head { background: #131921; color: #fff; padding: 11px 14px; }
+.shop .head b { font-size: 18px; letter-spacing: -0.03em; }
+.shop .find { flex: 1; height: 32px; border-radius: 6px; background: #fff; }
+.shop .hero { margin: 14px; padding: 26px 20px; border-radius: 12px; background: linear-gradient(140deg, #b9c9e4, #44578a); color: #fff; font-size: clamp(20px, 6cqw, 32px); font-weight: 700; line-height: 1.4; min-height: 190px; }
+.goods { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 0 14px 20px; }
+@container (min-width: 600px) { .goods { grid-template-columns: repeat(4, 1fr); } }
+.goods div { font-size: 13px; font-weight: 600; }
+.goods i { display: block; aspect-ratio: 1; border-radius: 10px; margin-bottom: 7px; }
+.plain { padding: 9cqw 8cqw; max-width: 760px; margin: 0 auto; }
+.plain h2 { font-size: clamp(22px, 6cqw, 34px); margin: 0 0 20px; }
+.plain i { display: block; height: 11px; border-radius: 6px; background: #eceef1; margin-bottom: 13px; }
+.plain .pic { height: 180px; border-radius: 12px; margin: 22px 0; }
+@media (prefers-reduced-motion: reduce) { *, *::after { transition: none !important; animation: none !important; } }
+</style>
+</head>
+<body>
+<div class="win">
+  <aside class="sidebar">
+    <div class="topbar"><span class="lights"><i></i><i></i><i></i></span><span class="icon" data-i="sidebar"></span><span class="grow"></span><span class="icon" data-i="back"></span><span class="icon" data-i="forward"></span><span class="icon" data-i="reload"></span></div>
+    <div class="urlbar"><span class="label" id="url"></span><span class="icon" data-i="link"></span><span class="icon" data-i="controls"></span></div>
+    <div class="favorites" id="favs"></div>
+    <div class="list" id="list"></div>
+    <div class="spacebar" id="spaces"></div>
+  </aside>
+  <main class="stage" id="stage"><div class="gap" id="gap"></div></main>
+</div>
+<div class="scenes">
+  <button data-scene="three"><span data-i="three"></span>3画面</button>
+  <button data-scene="add"><span data-i="add"></span>画面を足す</button>
+  <button data-scene="one"><span data-i="one"></span>1画面</button>
+  <i></i>
+  <button data-restart><span data-i="reload"></span>再起動</button>
+</div>
+
+<script>
+const P = {
+  sidebar: 'M4 5h16v14H4zM9 5v14', back: 'M15 6l-6 6 6 6', forward: 'M9 6l6 6-6 6', reload: 'M19 12a7 7 0 1 1-2.05-4.95M19 5v4h-4',
+  close: 'M7 7l10 10M17 7L7 17', search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4-4', arrow: 'M5 12h14M13 6l6 6-6 6',
+  link: 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1',
+  controls: 'M7 4h10a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V7a3 3 0 0 1 3-3zM8 9.5h4M15 9.5h1M8 14.5h1M12 14.5h4M13.5 8v3M10.5 13v3',
+  folderAdd: 'M3 8a2.500 2.500 0 0 1 2.500-2.500h3.600l2.200 2.300h7.200A2.500 2.500 0 0 1 21 10.300v6.200a2.500 2.500 0 0 1-2.500 2.500h-13A2.500 2.500 0 0 1 3 16.500zM12 11v5M9.500 13.500h5',
+  add: 'M4 5h16v14H4zM12 5v14M16 10v4M14 12h4', three: 'M3 5h18v14H3zM9 5v14M15 5v14', one: 'M4 5h16v14H4z', plus: 'M12 6v12M6 12h12',
+}
+const svg = (n, s = 17) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${P[n]}"/></svg>`
+document.querySelectorAll('[data-i]').forEach((el) => { el.innerHTML = svg(el.dataset.i) })
+/** Arc's folder: a pale back, a solid front that tips forward when open. */
+const folderIcon = (open) => `<svg width="22" height="20" viewBox="0 0 22 20" stroke="var(--accent)" stroke-width="1.2" stroke-linejoin="round" aria-hidden="true">${open
+  ? '<path class="back" d="M2.600 16.500 1.200 4.600A1.600 1.600 0 0 1 2.800 2.800h3.900l2 1.900h6.500a1.600 1.600 0 0 1 1.600 1.400l.3 2.400"/><path class="front" d="M6.900 7.300h12.700a1.400 1.400 0 0 1 1.300 1.800l-2.100 7a1.700 1.700 0 0 1-1.600 1.200H4.100a1.400 1.400 0 0 1-1.300-1.800l2.500-7a1.700 1.700 0 0 1 1.600-1.200z"/>'
+  : '<path class="back" d="M2 15.500V4.400a1.700 1.700 0 0 1 1.700-1.700h4l2 1.900h7.100a1.700 1.700 0 0 1 1.700 1.700v9.200"/><path class="front" d="M3.700 7h13.100a1.700 1.700 0 0 1 1.700 1.700v6.900a1.700 1.700 0 0 1-1.700 1.700H3.700A1.700 1.700 0 0 1 2 15.600V8.700A1.700 1.700 0 0 1 3.700 7z"/>'}</svg>`
+const $ = (id) => document.getElementById(id)
+const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
+
+// ---------- what can be opened ----------
+const V = {
+  spotify: { name: 'Spotify', host: 'open.spotify.com', c: '#1db954', l: 'S', app: 'fav' },
+  google: { name: 'Google', host: 'google.com', c: '#4285f4', l: 'G', app: 'fav' },
+  notion: { name: 'Notion', host: 'notion.so', c: '#22211f', l: 'N', app: 'fav' },
+  gemini: { name: 'Google Gemini', host: 'gemini.google.com', c: '#5a7df0', l: '✦', app: 'pin' },
+  anker: { name: 'Anker', host: 'ankerjapan.com', c: '#00a7e1', l: 'A', app: 'pin' },
+  youtube: { name: 'YouTube', host: 'youtube.com', c: '#f03', l: '▶', page: 'yt', app: 'pin' },
+  apple: { name: 'Apple（日本）', host: 'apple.com', c: '#1d1d1f', l: 'A', page: 'apple', app: 'pin' },
+  amazon: { name: 'Amazon', host: 'amazon.co.jp', c: '#ff9900', l: 'a', page: 'shop', app: 'pin' },
+  github: { name: 'GitHub', host: 'github.com', c: '#24292f', l: 'G', app: 'pin' },
+  linear: { name: 'Linear', host: 'linear.app', c: '#5b5bd6', l: 'L', app: 'pin' },
+  calendar: { name: 'カレンダー', host: 'calendar.google.com', c: '#1a73e8', l: '22', app: 'pin' },
+  top: { name: 'TOPページ', host: 'example.com', c: '#7c3aed', l: '∞', app: 'pin' },
+  logi: { name: 'ロジクール', host: 'logicool.co.jp', c: '#1e3a8a', l: 'L', app: 'pin' },
+  belkin: { name: 'Belkin', host: 'belkin.com', c: '#0f766e', l: 'b', app: 'pin' },
+  cio: { name: 'CIO', host: 'connectinternationalone.co.jp', c: '#334155', l: 'C', app: 'pin' },
+  slack: { name: 'Slack', host: 'app.slack.com', c: '#611f69', l: '#', app: 'pin' },
+  figma: { name: 'Figma', host: 'figma.com', c: '#e4572e', l: 'F', app: 'pin' },
+  hiraoka: { name: '平岡 - YouTube', host: 'youtube.com', c: '#f03', l: '▶', page: 'yt', q: '平岡' },
+  note: { name: 'note', host: 'note.com', c: '#0b0b0b', l: 'n' },
+}
+const FAVS = ['spotify', 'google', 'notion'], MAX = 4, GAP = 10
+const fav = (v) => V[v].blank ? svg('plus', 16) : `<span class="fav" style="background:${V[v].c}">${esc(V[v].l)}</span>`
+
+function page(v) {
+  const x = V[v]
+  if (x.blank) return ''
+  if (x.page === 'yt') {
+    const t = x.q ? ['iPad を買い替えた話', '机の上を片づける', '充電器を1つにまとめる', '小さなカメラで撮る休日', '自分専用のコンシェルジュ', '1年使ったキーボード'] : ['クリスマスのピアノ曲集', '3D モデルのつくり方', '冬の作業用 BGM', '街のイルミネーション', '手帳の選び方 2027', '雪の日のキャンプ']
+    const g = [['#b83280', '#f6ad55'], ['#2c5282', '#81e6d9'], ['#22543d', '#c6f6d5'], ['#744210', '#fbd38d'], ['#44337a', '#d6bcfa'], ['#1a365d', '#bee3f8']]
+    return `<div class="yt"><div class="head"><span class="logo">${fav(v)}YouTube</span><span class="find">${x.q ?? '検索'}</span></div><div class="chips"><span>すべて</span><span>音楽</span><span>ゲーム</span><span>ミックス</span><span>ライブ</span><span>最近アップロード</span></div><div class="vids">${t.map((b, i) => `<div><div class="thumb" style="background:linear-gradient(130deg,${g[(i + (x.q ? 3 : 0)) % 6]})"><span>${4 + i * 3}:0${i + 2}</span></div><b>${b}</b><small>${i + 1} 日前</small></div>`).join('')}</div></div>`
+  }
+  if (x.page === 'apple') return `<div class="ap"><nav><span>ストア</span><span>Mac</span><span>iPad</span><span>iPhone</span></nav><section><div class="gift"></div><h2>あの人を彩る<wbr>ギフトを贈る。</h2><p>まだ間に合います。</p><span class="pill">ギフトを見る</span></section><section><h2>iPhone</h2><p>パワフルなラインナップ。</p><span class="pill">さらに詳しく</span><div class="phone"></div></section></div>`
+  if (x.page === 'shop') return `<div class="shop"><div class="head"><b>amazon.co.jp</b><span class="find"></span></div><div class="hero">プライム会員なら<wbr>見放題</div><div class="goods">${[['ヘッドホン', '#e8e3da'], ['キャップ', '#d9dde3'], ['マグカップ', '#efe0dc'], ['スタンド', '#dde6dd']].map(([n, c]) => `<div><i style="background:${c}"></i>${n}</div>`).join('')}</div></div>`
+  return `<div class="plain"><h2>${esc(x.name)}</h2><i style="width:92%"></i><i style="width:78%"></i><div class="pic" style="background:color-mix(in srgb,${x.c} 22%,#fff)"></div><i></i><i style="width:88%"></i><i style="width:60%"></i></div>`
+}
+
+// ---------- state: each space keeps its own apps (`pins`, remembered) and temp tabs (`temp`, gone after a restart).
+// Both lists hold views and groups; a group is one Split View, and lives with the apps as soon as it has one in it.
+let S, blanks = 0
+const sp = () => S.spaces[S.cur]
+const group = (ids, focus = 0) => ({ panes: ids.map((v) => ({ v, w: 1 / ids.length })), focus })
+const newBlank = () => { const id = 'blank' + ++blanks; V[id] = { name: '新しい画面', host: '', blank: true }; return id }
+const isApp = (v) => !!V[v].app
+// A folder sits among the apps and holds views and groups of its own (never another folder).
+const isFolder = (x) => !!x?.items
+const folders = (x = sp()) => x.pins.filter(isFolder)
+const flat = (x = sp()) => [...x.pins.flatMap((y) => (isFolder(y) ? y.items : [y])), ...x.temp]
+const groups = (x = sp()) => flat(x).filter((y) => typeof y === 'object')
+const lists = () => [sp().pins, sp().temp, ...folders().map((f) => f.items)]
+const listOf = (x) => lists().find((l) => l.includes(x))
+const groupOf = (v) => groups().find((g) => g.panes.some((p) => p.v === v))
+const activeGroup = () => (typeof sp().active === 'object' ? sp().active : undefined)
+const panes = () => activeGroup()?.panes ?? [{ v: sp().active, w: 1 }]
+const focused = () => { const g = activeGroup(); return g ? g.panes[g.focus].v : sp().active }
+const even = (g) => { const t = g.panes.reduce((a, p) => a + p.w, 0); g.panes.forEach((p) => { p.w /= t }) }
+
+function select(v) {
+  const g = groupOf(v)
+  if (g) { sp().active = g; g.focus = g.panes.findIndex((p) => p.v === v) } else sp().active = v
+}
+const drop = (x) => { const l = listOf(x); if (l) l.splice(l.indexOf(x), 1) }
+/** Take v out of wherever it is. A group left with one pane goes back to being an ordinary row.
+ *  `keep`: v itself stays in the list as a row of its own, right after the group. */
+function pull(v, keep) {
+  const g = groupOf(v)
+  if (!g) { if (!keep) drop(v); return }
+  const list = listOf(g), f = g.panes[g.focus].v, at = g.panes.findIndex((p) => p.v === v)
+  g.panes.splice(at, 1)
+  even(g)
+  g.focus = f === v ? Math.min(at, g.panes.length - 1) : g.panes.findIndex((p) => p.v === f)
+  if (keep && V[v].app !== 'fav') list.splice(list.indexOf(g) + 1, 0, v)
+  if (g.panes.length === 1) {
+    const last = g.panes[0].v
+    list.splice(list.indexOf(g), 1, ...(V[last].app === 'fav' ? [] : [last]))
+    if (sp().active === g) sp().active = last
+  }
+}
+/** A group with an app in it belongs to the space, and so does everything in it. */
+function settle(g) {
+  if (!g.panes.some((p) => isApp(p.v))) return
+  if (sp().temp.includes(g)) { drop(g); sp().pins.push(g) }
+  for (const p of g.panes) if (!isApp(p.v) && !V[p.v].blank) V[p.v].app = 'pin'
+}
+/** Put v into `target` (a group, or a single view that becomes a group) at `index`. */
+function put(v, target, index) {
+  let g = target
+  if (typeof target === 'string') {
+    if (target === v) return
+    g = groupOf(target)
+    if (!g) {
+      g = group([target])
+      const list = listOf(target)
+      if (list) list[list.indexOf(target)] = g
+      else sp().pins.unshift(g)
+      if (sp().active === target) sp().active = g
+    }
+  }
+  const own = g.panes.find((p) => p.v === v)
+  if (own) {
+    g.panes = g.panes.filter((p) => p !== own)
+    g.panes.splice(index, 0, own)
+  } else {
+    if (g.panes.length >= MAX) return
+    pull(v)
+    g.panes.splice(index, 0, { v, w: 1 / g.panes.length })
+    even(g)
+  }
+  g.focus = g.panes.findIndex((p) => p.v === v)
+  sp().active = g
+  settle(g)
+}
+/** Move x (a view, a whole group or a folder) to `index` in `to`: the apps, a folder or the temp tabs. Off the temp tabs it becomes an app. */
+function relocate(x, to, index) {
+  const anchor = to[index]
+  if (anchor === x) return
+  if (typeof x === 'string') pull(x); else drop(x)
+  if (V[x]?.app === 'fav') return
+  let at = to.indexOf(anchor)
+  // The group it left was the anchor, and has just turned into an ordinary row.
+  if (at < 0 && anchor?.panes) at = to.indexOf(anchor.panes[0].v)
+  to.splice(at < 0 ? to.length : at, 0, x)
+  if (to !== sp().temp && !isFolder(x)) for (const v of typeof x === 'string' ? [x] : x.panes.map((p) => p.v)) if (!isApp(v) && !V[v].blank) V[v].app = 'pin'
+}
+/** Closing a pane only takes an app out of the Split View; a temp tab is closed for good. */
+function closeView(v) {
+  const was = sp().active === v
+  pull(v, isApp(v))
+  if (was) sp().active = first(sp())
+}
+const first = (x) => flat(x)[0] ?? FAVS[0]
+
+// ---------- remembering: what the next start gets back ----------
+const KEY = 'orbit-mock-split'
+/** The same spaces as after quitting and opening Orbit again: no temp tabs, no empty panes. */
+function rested() {
+  return { cur: S.cur, spaces: S.spaces.map((x) => {
+    let active = FAVS.includes(x.active) ? x.active : undefined
+    const rest = (l) => l.flatMap((y) => {
+      let n = y
+      if (isFolder(y)) n = { ...y, items: rest(y.items) }
+      else if (typeof y === 'object') {
+        const f = y.panes[y.focus].v
+        n = { ...y, panes: y.panes.filter((p) => !V[p.v].blank).map((p) => ({ ...p })) }
+        if (n.panes.length < 2) n = n.panes[0].v
+        else { even(n); n.focus = Math.max(0, n.panes.findIndex((p) => p.v === f)) }
+      }
+      if (y === x.active) active = n
+      // A favourite left alone by closing an empty pane is not a row.
+      return FAVS.includes(n) ? [] : [n]
+    })
+    const out = { ...x, pins: rest(x.pins), temp: [] }
+    out.active = active ?? first(out)
+    return out
+  }) }
+}
+function save() {
+  try { localStorage.setItem(KEY, JSON.stringify({ favs: FAVS, S: rested(), V: Object.fromEntries(Object.entries(V).filter(([, x]) => !x.blank)) })) } catch {}
+}
+function load() {
+  try {
+    const d = JSON.parse(localStorage.getItem(KEY))
+    if (!d) return false
+    Object.assign(V, d.V)
+    S = d.S
+    if (d.favs) FAVS.splice(0, FAVS.length, ...d.favs)
+    relink()
+    return true
+  } catch { return false }
+}
+/** After JSON, `active` is a copy: point it back at the group in the list. */
+function relink() {
+  for (const x of S.spaces) if (typeof x.active === 'object') x.active = groups(x).find((y) => y.panes[0].v === x.active.panes[0].v) ?? first(x)
+}
+function restart() {
+  S = rested()
+  for (const el of els.values()) el.remove()
+  els.clear()
+  draw()
+}
+function split(after = focused()) {
+  const g = activeGroup()
+  if (g && (g.panes.length >= MAX || g.panes.some((p) => V[p.v].blank))) return
+  put(newBlank(), g ?? sp().active, g ? g.panes.findIndex((p) => p.v === after) + 1 : 1)
+}
+
+// ---------- drawing ----------
+const els = new Map()
+const stage = $('stage')
+function paneEl(v, initial) {
+  let el = els.get(v)
+  if (el) return el
+  const x = V[v]
+  el = document.createElement('section')
+  el.className = `pane enter ${x.page === 'yt' ? 'dark' : ''} ${x.blank ? 'blank' : ''}`
+  el.dataset.v = v
+  el.innerHTML = `<div class="bar"><div class="start"><span class="icon nav act">${svg('back')}</span><span class="icon nav act">${svg('forward')}</span></div><span class="host label">${esc(x.host)}</span><div class="end"><button class="icon act nav" data-split="${v}" aria-label="画面を足す">${svg('add')}</button><button class="icon" data-close="${v}" aria-label="閉じる">${svg('close')}</button></div></div><div class="body">${page(v)}</div>`
+  Object.assign(el.style, initial)
+  stage.append(el)
+  els.set(v, el)
+  return el
+}
+/** Lay out `order` ({v,w}); a view with no pane yet (being dragged in) gets the dashed gap. */
+function layout(order = panes(), dragging) {
+  const W = stage.clientWidth - GAP * (order.length - 1)
+  const keep = new Set(order.map((p) => p.v))
+  for (const [v, el] of els) if (!keep.has(v)) { if (dragging) el.style.opacity = 0; else { el.remove(); els.delete(v) } }
+  stage.querySelectorAll('.grip').forEach((g) => { if (!g.classList.contains('held')) g.remove() })
+  $('gap').style.display = 'none'
+  let x = 0
+  const f = focused()
+  order.forEach((p, i) => {
+    const box = { left: `${x}px`, width: `${W * p.w}px` }
+    if (dragging === p.v && !els.has(p.v)) { Object.assign($('gap').style, box, { display: 'flex' }) }
+    else {
+      const el = paneEl(p.v, box)
+      Object.assign(el.style, box, { opacity: '' })
+      el.classList.toggle('focus', p.v === f && order.length > 1)
+      el.classList.toggle('solo', order.length === 1)
+      el.classList.toggle('lifted', p.v === dragging)
+    }
+    x += W * p.w + GAP
+    if (!dragging && i < order.length - 1) {
+      let g = stage.querySelector(`.grip.held[data-at="${i}"]`)
+      if (!g) { g = document.createElement('div'); g.className = 'grip'; g.dataset.at = i; stage.append(g) }
+      g.style.left = `${x - GAP}px`
+    }
+  })
+}
+const mark = (v) => (sp().active === v ? 'on' : activeGroup()?.panes.some((p) => p.v === v) ? 'in-split' : '')
+function drawGroup(g, cls = '') {
+  return `<div class="group ${cls} ${g === sp().active ? 'on' : ''} ${g.panes.length === 2 ? 'two' : ''}" data-g="${groups().indexOf(g)}"><span class="handle" data-handle><svg width="6" height="14" viewBox="0 0 6 14" fill="currentColor" aria-hidden="true"><path d="M0 1h2v2H0zM4 1h2v2H4zM0 6h2v2H0zM4 6h2v2H4zM0 11h2v2H0zM4 11h2v2H4z"/></svg></span>${g.panes.map((p, i) => `<div class="seg ${i === g.focus ? 'focus' : ''} ${V[p.v].blank ? 'blank' : ''}" data-v="${p.v}" data-drag="${p.v}" style="flex-grow:${p.w}" title="${esc(V[p.v].name)}">${fav(p.v)}<span class="label">${esc(V[p.v].name)}</span><button class="x" data-close="${p.v}" aria-label="閉じる">${svg('close', 13)}</button></div>`).join('')}</div>`
+}
+/** Every row of the list in order, with the list it belongs to (what a drop needs to know). */
+let shown = [], naming
+const drawFolder = (f) => `<div class="row folder" data-f="${folders().indexOf(f)}" aria-expanded="${f.open}">${folderIcon(f.open)}${f === naming ? `<input value="${esc(f.name)}" aria-label="フォルダの名前">` : `<span class="label">${esc(f.name)}</span>`}</div>`
+function draw() {
+  $('url').textContent = V[focused()].host
+  $('favs').innerHTML = FAVS.map((v) => `<div class="tile ${mark(v)}" data-v="${v}" data-drag="${v}" title="${V[v].name}">${fav(v)}</div>`).join('')
+  const row = (v, x, cls = '') => `<div class="row ${cls} ${mark(v)}" data-v="${v}" data-drag="${v}">${fav(v)}<span class="label">${esc(V[v].name)}</span>${x ? `<button class="x" data-close="${v}" aria-label="閉じる">${svg('close', 14)}</button>` : ''}</div>`
+  shown = []
+  const one = (list, x, cls) => list.map((y, index) => {
+    if (cls && !y.items && list.closed && y !== sp().active) return ''
+    shown.push({ list, index, item: y, inside: !!cls })
+    if (isFolder(y)) return drawFolder(y) + one(Object.assign(y.items, { closed: !y.open }), x, 'in')
+    return typeof y === 'object' ? drawGroup(y, cls) : row(y, x, cls)
+  }).join('')
+  $('list').innerHTML = `<div class="space-name">${esc(sp().name)}<button class="icon" data-newfolder aria-label="新しいフォルダ">${svg('folderAdd', 18)}</button></div>${one(sp().pins, false, '')}<div class="divider"></div>${one(sp().temp, true, '')}`
+  $('spaces').innerHTML = S.spaces.map((x, i) => `<button class="space ${i === S.cur ? 'on' : ''}" data-space="${i}" aria-label="${x.name}">${x.icon}</button>`).join('')
+  save()
+  layout()
+  palette()
+}
+
+// ---------- the command bar in an empty pane ----------
+let pal, pick = 0, query = ''
+function options() {
+  const q = query.trim().toLowerCase()
+  const g = activeGroup()
+  const hit = (v) => !q || (V[v].name + V[v].host).toLowerCase().includes(q)
+  const out = groups().filter((x) => x !== g && x.panes.some((p) => hit(p.v))).map((x) => ({ set: x }))
+  for (const v of [...flat(), ...FAVS].filter((x) => typeof x === 'string')) if (hit(v) && !groupOf(v)) out.push({ v })
+  if (q) out.push({ open: query.trim() })
+  return out.slice(0, 6)
+}
+function palette() {
+  const f = focused()
+  if (!V[f].blank) { pal?.remove(); pal = undefined; query = ''; pick = 0; return }
+  if (!pal) {
+    pal = document.createElement('div')
+    pal.className = 'command'
+    pal.innerHTML = `<div class="field">${svg('search', 20)}<input placeholder="検索または URL を入力" aria-label="検索または URL を入力"></div><div class="results"></div>`
+    document.querySelector('.win').append(pal)
+    pal.querySelector('input').addEventListener('input', (e) => { query = e.target.value; pick = 0; results() })
+    pal.querySelector('input').focus({ preventScroll: true })
+  }
+  // Centred on the pane it fills, kept inside the window.
+  const order = panes(), W = stage.clientWidth - GAP * (order.length - 1), i = order.findIndex((p) => p.v === f)
+  const mid = stage.offsetLeft + order.slice(0, i).reduce((a, p) => a + p.w * W + GAP, 0) + (order[i].w * W) / 2
+  pal.style.left = `${Math.max(12, Math.min(mid - 260, document.querySelector('.win').clientWidth - 532))}px`
+  pal.style.top = `${Math.max(60, stage.clientHeight * 0.26)}px`
+  results()
+}
+function results() {
+  const list = options()
+  pick = Math.max(0, Math.min(pick, list.length - 1))
+  pal.querySelector('.results').innerHTML = list.map((o, i) => {
+    const lead = o.set ? `<span class="set">${o.set.panes.map((p) => fav(p.v)).join('')}</span>` : o.v ? fav(o.v) : svg('search', 18)
+    const name = o.set ? o.set.panes.map((p) => V[p.v].name).join('　') : o.v ? V[o.v].name : o.open
+    return `<button class="result ${i === pick ? 'on' : ''}" data-pick="${i}">${lead}<span class="label">${esc(name)}</span><span class="go">${o.set ? 'Split View に切り替え' : ''}${svg(o.set ? 'arrow' : 'add', 16)}</span></button>`
+  }).join('')
+}
+function choose(i) {
+  const o = options()[i], b = focused()
+  if (!o) return
+  if (o.set) { pull(b); sp().active = o.set } else {
+    let v = o.v
+    if (!v) { v = 'web' + ++blanks; const host = o.open.replace(/^https?:\/\//, '').split('/')[0]; V[v] = { name: o.open, host: /\.\w/.test(host) ? host : 'google.com', c: '#6b7280', l: o.open[0].toUpperCase() } }
+    drop(v)
+    const g = activeGroup()
+    g.panes[g.focus].v = v
+    settle(g)
+  }
+  draw()
+}
+
+// ---------- link: pointing at one side lights the other ----------
+function link(v) {
+  document.querySelectorAll('.linked').forEach((e) => e.classList.remove('linked'))
+  if (v && activeGroup()?.panes.some((p) => p.v === v)) document.querySelectorAll(`.group.on .seg[data-v="${v}"], .pane[data-v="${v}"]`).forEach((e) => e.classList.add('linked'))
+}
+document.addEventListener('pointerover', (e) => { if (!drag) link(e.target.closest('.seg, .pane, .row, .tile')?.dataset.v) })
+
+// ---------- clicks ----------
+let swallow = false
+document.addEventListener('click', (e) => {
+  if (swallow) { swallow = false; return }
+  const t = e.target, at = (s) => t.closest(s)
+  let b
+  if ((b = at('[data-scene]'))) return scene(b.dataset.scene)
+  const act = at('.menu button')?.dataset.act, on = menuFor
+  closeMenu()
+  if (act === 'rename') return rename(on)
+  if (act === 'dissolve') { const l = sp().pins; l.splice(l.indexOf(on), 1, ...on.items); return glide(draw) }
+  if (at('.folder input')) return
+  if (at('[data-newfolder]')) { const f = { name: '新しいフォルダ', open: true, items: [] }; sp().pins.push(f); return rename(f) }
+  if ((b = at('[data-f]'))) { const f = folders()[+b.dataset.f]; f.open = !f.open; return glide(draw) }
+  if (at('[data-restart]')) return restart()
+  if ((b = at('[data-space]'))) {
+    const to = +b.dataset.space
+    if (to === S.cur) return
+    $('list').className = 'list'
+    void $('list').offsetWidth
+    $('list').classList.add(to > S.cur ? 'from-right' : 'from-left')
+    const f = focused()
+    if (V[f].blank) closeView(f)
+    S.cur = to
+    return draw()
+  }
+  if ((b = at('[data-pick]'))) return choose(+b.dataset.pick)
+  if ((b = at('[data-close]'))) { closeView(b.dataset.close); return draw() }
+  if ((b = at('[data-split]'))) { split(b.dataset.split); return draw() }
+  if ((b = at('.seg, .row, .tile, .pane'))) {
+    if (b.classList.contains('pane') && (b.dataset.v === focused())) return
+    select(b.dataset.v)
+    draw()
+    link(b.dataset.v)
+  }
+})
+// ---------- folders: name, menu ----------
+let menuFor
+const closeMenu = () => { document.querySelector('.menu')?.remove(); menuFor = undefined }
+function rename(f) { naming = f; draw(); const i = document.querySelector('.folder input'); i.focus(); i.select(); i.scrollIntoView({ block: 'nearest' }) }
+document.addEventListener('focusout', (e) => {
+  if (!naming || !e.target.matches('.folder input')) return
+  const f = naming, label = document.createElement('span')
+  naming = undefined
+  if (!e.target.dataset.cancel) f.name = e.target.value.trim() || f.name
+  label.className = 'label'; label.textContent = f.name
+  e.target.replaceWith(label)
+  save()
+})
+document.addEventListener('contextmenu', (e) => {
+  const row = e.target.closest('[data-f]')
+  closeMenu()
+  if (!row) return
+  e.preventDefault()
+  menuFor = folders()[+row.dataset.f]
+  const m = document.createElement('div')
+  m.className = 'menu'
+  m.style.left = `${e.clientX}px`; m.style.top = `${e.clientY}px`
+  m.innerHTML = '<button data-act="rename">名前を変える</button><button data-act="dissolve">フォルダを解除</button>'
+  document.body.append(m)
+})
+document.addEventListener('keydown', (e) => {
+  if (e.target.matches?.('.folder input')) {
+    if (e.isComposing) return
+    if (e.key === 'Escape') e.target.dataset.cancel = '1'
+    if (e.key === 'Escape' || e.key === 'Enter') e.target.blur()
+    return
+  }
+  if (e.key === 'Escape') closeMenu()
+  if ((e.metaKey || e.ctrlKey) && e.shiftKey && (e.key === '=' || e.key === '+' || e.code === 'Equal')) { e.preventDefault(); split(); return draw() }
+  if (!pal || e.isComposing) return
+  if (e.key === 'Escape') { closeView(focused()); draw() }
+  else if (e.key === 'Enter') { e.preventDefault(); choose(pick) }
+  else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); pick += e.key === 'ArrowDown' ? 1 : -1; results() }
+})
+
+// ---------- widths ----------
+stage.addEventListener('pointerdown', (e) => {
+  const grip = e.target.closest('.grip')
+  if (!grip) return
+  e.preventDefault()
+  const g = activeGroup(), i = +grip.dataset.at, a = g.panes[i], b = g.panes[i + 1], sum = a.w + b.w, w0 = a.w, x0 = e.clientX
+  const W = stage.clientWidth - GAP * (g.panes.length - 1), min = Math.min(0.15, sum / 2)
+  grip.classList.add('held'); stage.classList.add('still'); document.body.classList.add('sizing')
+  const move = (m) => {
+    a.w = Math.max(min, Math.min(sum - min, w0 + (m.clientX - x0) / W))
+    if (Math.abs(a.w - sum / 2) < 0.012) a.w = sum / 2
+    b.w = sum - a.w
+    layout()
+    document.querySelectorAll('.group.on .seg').forEach((s, n) => { s.style.flexGrow = g.panes[n].w })
+  }
+  const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); grip.classList.remove('held'); stage.classList.remove('still'); document.body.classList.remove('sizing'); draw() }
+  addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', up)
+})
+stage.addEventListener('dblclick', (e) => { if (e.target.closest('.grip')) { activeGroup().panes.forEach((p, _, l) => { p.w = 1 / l.length }); draw() } })
+
+// ---------- dragging a tab into the page, or a segment along the row ----------
+let drag
+document.addEventListener('pointerdown', (e) => {
+  swallow = false
+  if (e.button || e.target.closest('button, input, .grip, .command, .menu')) return
+  const fold = e.target.closest('[data-f]')
+  const whole = fold ? folders()[+fold.dataset.f] : e.target.closest('[data-handle]') && groups()[+e.target.closest('.group').dataset.g]
+  const src = e.target.closest('[data-drag]') ?? (e.target.closest('.bar') && e.target.closest('.pane'))
+  const v = src?.dataset.v
+  if (!whole && (!v || V[v].blank)) return
+  const x0 = e.clientX, y0 = e.clientY
+  let ghost
+  const move = (m) => {
+    if (!drag) {
+      if (Math.hypot(m.clientX - x0, m.clientY - y0) < 6) return
+      drag = fold ? { f: whole } : whole ? { g: whole } : { v }
+      ghost = document.createElement('div'); ghost.className = 'ghost'; ghost.innerHTML = fold ? `<span class="folder">${folderIcon(false)}</span><span class="label">${esc(whole.name)}</span>` : whole ? whole.panes.map((p) => fav(p.v)).join('') : `${fav(v)}<span class="label">${esc(V[v].name)}</span>`
+      document.body.append(ghost); document.body.classList.add('dragging'); link()
+      ;(whole ? [fold ?? e.target.closest('.group')] : document.querySelectorAll(`.sidebar [data-drag="${v}"]`)).forEach((s) => s.classList.add('lifted'))
+    }
+    ghost.style.transform = `translate(${m.clientX + 10}px, ${m.clientY - 19}px)`
+    over(m.clientX, m.clientY)
+  }
+  const end = (ok) => () => {
+    removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', cancel)
+    if (!drag) return
+    const to = drag.to
+    drag = undefined; swallow = true; setTimeout(() => { swallow = false })
+    ghost.remove(); document.body.classList.remove('dragging')
+    if (ok && to?.target) put(v, to.target, to.index)
+    else if (ok && to?.list) { relocate(whole || v, to.list, to.index); if (to.into) to.into.open = true }
+    else if (ok && to?.fav !== undefined) { const before = FAVS[to.fav]; if (before !== v) { FAVS.splice(FAVS.indexOf(v), 1); FAVS.splice(before ? FAVS.indexOf(before) : FAVS.length, 0, v) } }
+    glide(draw)
+  }
+  const up = end(true), cancel = end(false)
+  addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', cancel)
+})
+const items = () => [...document.querySelectorAll('.sidebar .tile, .list > .row, .list > .group')]
+/** Redraw, with every row sliding from where it was. */
+function glide(redraw) {
+  const key = (n) => (n.dataset.f ? folders()[+n.dataset.f] : n.dataset.v ?? n.querySelector('.seg').dataset.v)
+  const old = new Map(items().map((n) => [key(n), n.getBoundingClientRect()]))
+  redraw()
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return
+  for (const n of items()) {
+    const a = old.get(key(n)), b = n.getBoundingClientRect()
+    if (!a) n.animate([{ opacity: 0, transform: 'translateY(-8px)' }, { opacity: 1, transform: 'none' }], { duration: 220, easing: 'cubic-bezier(0.2, 0.8, 0.3, 1)' })
+    else if ((a.left !== b.left || a.top !== b.top)) n.animate([{ transform: `translate(${a.left - b.left}px, ${a.top - b.top}px)` }, { transform: 'none' }], { duration: 220, easing: 'cubic-bezier(0.2, 0.8, 0.3, 1)' })
+  }
+}
+/** The place between rows nearest to y, and whose list it is in: the line is indented when it is a folder's.
+ *  Apps stay above the divider; a temp tab may go up and become one. */
+function slotAt(y) {
+  const list = $('list'), line = list.querySelector('.divider'), { pins, temp } = sp()
+  const app = !!drag.f || (drag.g ? !temp.includes(drag.g) : isApp(drag.v))
+  const up = app || y < line.getBoundingClientRect().top
+  const all = [...list.querySelectorAll(':scope > .row, :scope > .group')].map((n, i) => ({ ...shown[i], n, box: n.getBoundingClientRect() }))
+  const rows = all.filter((o) => (o.list !== temp) === up && (!drag.f || !o.inside))
+  // A folder being moved goes past other folders as whole blocks.
+  if (drag.f) rows.forEach((o) => { const end = all.filter((q) => q.inside && q.list === o.item.items).at(-1); o.last = end?.n ?? o.n; o.end = (end ?? o).box.bottom })
+  const next = rows.find((o) => y <= (o.box.top + (o.end ?? o.box.bottom)) / 2)
+  const prev = rows[(next ? rows.indexOf(next) : rows.length) - 1]
+  let to = next ?? { list: up ? pins : temp, index: (up ? pins : temp).length }
+  if (!drag.f && prev && !next?.inside && y < prev.box.bottom + 1) {
+    if (prev.inside) to = { list: prev.list, index: prev.index + 1, inside: true }
+    else if (prev.item.open) to = { list: prev.item.items, index: 0, inside: true }
+  }
+  const bar = document.createElement('i')
+  bar.className = 'slot'
+  if (to.inside) bar.style.left = '32px'
+  const under = prev && (prev.last ?? prev.n)
+  bar.style.top = `${under ? under.offsetTop + under.offsetHeight + 1 : next ? next.n.offsetTop - 1 : up ? line.offsetTop - 4 : line.offsetTop + 8}px`
+  list.append(bar)
+  return { list: to.list, index: to.index }
+}
+function over(x, y) {
+  const { v } = drag
+  document.querySelectorAll('.insert, .slot').forEach((n) => n.remove())
+  document.querySelectorAll('.join').forEach((n) => n.classList.remove('join'))
+  drag.to = undefined
+  const cur = panes(), rest = cur.filter((p) => p.v !== v)
+  const preview = (index) => {
+    const own = cur.find((p) => p.v === v)
+    const order = rest.map((p) => ({ ...p }))
+    order.splice(index, 0, { v, w: own?.w ?? 1 / rest.length })
+    const t = order.reduce((a, p) => a + p.w, 0)
+    order.forEach((p) => { p.w /= t })
+    layout(order, v)
+    return index
+  }
+  const hit = document.elementFromPoint(x, y)
+  const s = stage.getBoundingClientRect()
+  if (v && x >= s.left - 6 && y >= s.top && y <= s.bottom && rest.length && rest.length < MAX) {
+    // Slots of equal share, so the target does not run away while the panes make room.
+    const index = Math.max(0, Math.min(rest.length, Math.floor(((x - s.left) / s.width) * (rest.length + 1))))
+    drag.to = { target: sp().active, index: preview(index) }
+    return
+  }
+  // Over the middle of a row: side by side with it. Near its edges, or between rows: moved there.
+  const inner = (n, edge) => { const b = n.getBoundingClientRect(); return y > b.top + b.height * edge && y < b.bottom - b.height * edge }
+  const row = hit?.closest('.group'), tab = hit?.closest('.row')
+  const into = tab?.dataset.f && folders()[+tab.dataset.f]
+  if (into && !drag.f && !FAVS.includes(v) && inner(tab, 0.22)) {
+    tab.classList.add('join')
+    drag.to = { list: into.items, index: into.items.length, into }
+  } else if (v && row && inner(row, 0.2)) {
+    const g = groups()[+row.dataset.g], others = [...row.querySelectorAll('.seg')].filter((n) => n.dataset.v !== v)
+    if (others.length < MAX) {
+      const index = others.filter((n) => { const b = n.getBoundingClientRect(); return x > b.left + b.width / 2 }).length
+      const line = document.createElement('i'); line.className = 'insert'
+      const ref = others[index], last = others.at(-1)
+      line.style.left = `${ref ? ref.offsetLeft - 1.5 : last.offsetLeft + last.offsetWidth + 1.5}px`
+      row.append(line)
+      drag.to = { target: g, index }
+      if (g === sp().active) { preview(index); return }
+    }
+  } else if (v && tab?.dataset.v && tab.dataset.v !== v && inner(tab, 0.3)) {
+    tab.classList.add('join')
+    drag.to = { target: tab.dataset.v, index: 1 }
+  } else if (v && FAVS.includes(v) && hit?.closest('.favorites')) {
+    const tiles = [...document.querySelectorAll('.tile')]
+    const index = tiles.filter((n) => { const b = n.getBoundingClientRect(); return y > b.bottom || (y > b.top && x > b.left + b.width / 2) }).length
+    const bar = document.createElement('i'), ref = tiles[index] ?? tiles.at(-1)
+    bar.className = 'slot v'
+    Object.assign(bar.style, { left: `${tiles[index] ? ref.offsetLeft - 5 : ref.offsetLeft + ref.offsetWidth + 4}px`, top: `${ref.offsetTop + 6}px`, height: `${ref.offsetHeight - 12}px` })
+    $('favs').append(bar)
+    drag.to = { fav: index }
+  } else if (hit?.closest('.list, .spacebar') && !(FAVS.includes(v) && !groupOf(v))) {
+    drag.to = slotAt(y)
+    // Taken out of the Split View on screen: the others close up at once.
+    if (v && rest.length && rest.length < cur.length) { const t = rest.reduce((a, p) => a + p.w, 0); layout(rest.map((p) => ({ ...p, w: p.w / t })), v); return }
+  }
+  layout(cur, v)
+}
+
+// ---------- scenes ----------
+function scene(name) {
+  const trio = group(['youtube', 'apple', 'amazon']), work = group(['github', 'linear'])
+  S = { cur: 0, spaces: [
+    { name: 'Home', icon: '👋', pins: [trio, 'gemini', 'anker', { name: 'Gadget', open: true, items: ['top', group(['logi', 'belkin', 'cio'])] }, { name: 'Work', open: false, items: ['slack', 'figma'] }], temp: ['hiraoka', 'note'], active: trio },
+    { name: '学習', icon: '📚', pins: ['calendar', work], temp: [], active: work },
+  ] }
+  work.panes[0].w = 0.62; work.panes[1].w = 0.38
+  for (const v of ['hiraoka', 'note']) delete V[v].app
+  if (name !== 'three') sp().active = 'gemini'
+  if (name === 'add') split()
+  pal?.remove(); pal = undefined; query = ''; pick = 0
+  draw()
+}
+addEventListener('resize', () => { stage.classList.add('still'); draw(); requestAnimationFrame(() => stage.classList.remove('still')) })
+const want = location.hash.slice(1)
+if (['three', 'add', 'one'].includes(want) || !load()) scene(['add', 'one'].includes(want) ? want : 'three')
+else draw()
+</script>
+</body>
+</html>

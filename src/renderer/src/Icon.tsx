@@ -14,6 +14,8 @@ const PATHS: Record<string, string> = {
   arrow: 'M5 12h14M13 6l6 6-6 6',
   expand: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5',
   split: 'M4 5h16v14H4zM12 5v14',
+  addPane: 'M4 5h16v14H4zM12 5v14M16 10v4M14 12h4',
+  folderAdd: 'M3 8a2.5 2.5 0 0 1 2.500-2.500h3.600l2.200 2.300h7.200A2.500 2.500 0 0 1 21 10.300v6.200a2.500 2.500 0 0 1-2.500 2.500h-13A2.500 2.500 0 0 1 3 16.500zM12 11v5M9.500 13.500h5',
   share: 'M12 15V4M8 8l4-4 4 4M6 12v6a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2v-6',
   check: 'M5 12.5l4.5 4.5L19 7.5',
   pip: 'M4 6h16v12H4zM12 12h6v4h-6z',
@@ -33,6 +35,25 @@ export function Icon({ name, size = 16 }: { name: keyof typeof PATHS | string; s
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
       <path d={PATHS[name] ?? PATHS.globe} />
+    </svg>
+  )
+}
+
+/** Arc's folder: a pale back, and a solid front that tips forward when it is open. */
+export function FolderIcon({ open }: { open: boolean }) {
+  return (
+    <svg class="folder-icon" width="22" height="20" viewBox="0 0 22 20" stroke-width="1.2" stroke-linejoin="round" aria-hidden="true">
+      {open ? (
+        <>
+          <path class="back" d="M2.600 16.500 1.200 4.600A1.600 1.600 0 0 1 2.800 2.800h3.900l2 1.900h6.500a1.600 1.600 0 0 1 1.600 1.400l.3 2.400" />
+          <path class="front" d="M6.900 7.300h12.700a1.400 1.400 0 0 1 1.300 1.800l-2.100 7a1.700 1.700 0 0 1-1.600 1.200H4.100a1.400 1.400 0 0 1-1.300-1.800l2.500-7a1.700 1.700 0 0 1 1.600-1.200z" />
+        </>
+      ) : (
+        <>
+          <path class="back" d="M2 15.500V4.400a1.700 1.700 0 0 1 1.700-1.700h4l2 1.900h7.100a1.700 1.700 0 0 1 1.700 1.700v9.200" />
+          <path class="front" d="M3.700 7h13.100a1.700 1.700 0 0 1 1.700 1.700v6.900a1.700 1.700 0 0 1-1.700 1.700H3.700A1.700 1.700 0 0 1 2 15.600V8.700A1.700 1.700 0 0 1 3.700 7z" />
+        </>
+      )}
     </svg>
   )
 }

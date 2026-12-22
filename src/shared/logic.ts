@@ -1,6 +1,8 @@
 // Small pure helpers used by the main process: links, unread counts and the command bar.
 import type { HistoryEntry, State, Suggestion, ViewInfo } from './types'
 import { activeSpace, appIdOfView, internalPage, viewsInSpace } from './model'
+import { groupOf, groupsOf } from './layout'
+import { canFill } from './split'
 import { actionsFor } from './actions'
 
 /** Where a typed phrase can be searched. `{q}` is replaced by the encoded phrase. */
@@ -109,7 +111,7 @@ export function suggest(
         // The current app's pages first among history.
         out.push({ s: { kind: 'history', target: h.url, title: h.title || h.url, subtitle: hostOf(h.url), appId: from }, rank: 10 + r + (from === appId ? 0.5 : 0) })
       }
-      if (seen.size >= limit) break
+      if (seen.size >= Math.min(limit, 60)) break
     }
     if (looksLikeUrl(q)) {
       const inside = internalPage(q)
@@ -129,6 +131,31 @@ export function suggest(
       .map((x) => x.s),
     ...searches,
   ]
+}
+
+/**
+ * What can go in an empty pane: the space's other Split Views first (to go to instead), then its apps and tabs that
+ * are not in one, then pages and searches to open right there.
+ */
+export function suggestForPane(state: State, views: Record<string, ViewInfo>, history: (HistoryEntry & { appId?: string })[], query: string, pane: string, limit = 8): Suggestion[] {
+  const q = query.trim()
+  const space = activeSpace(state)
+  const nameOf = (id: string) => state.apps[id]?.name ?? (views[id]?.title || state.tabs[id]?.title || hostOf(state.tabs[id]?.url ?? ''))
+  const urlOf = (id: string) => views[id]?.url ?? state.apps[id]?.url ?? state.tabs[id]?.url ?? ''
+  const groups: Suggestion[] = groupsOf(space)
+    .filter((g) => !g.panes.some((p) => p.view === pane) && g.panes.some((p) => score(nameOf(p.view), q) > 0 || score(urlOf(p.view), q) > 0))
+    .map((g) => ({
+      kind: 'group',
+      target: g.id,
+      title: g.panes.map((p) => nameOf(p.view)).join('　'),
+      subtitle: 'Split View に切り替え',
+      icons: g.panes.map((p) => ({ favicon: views[p.view]?.favicon ?? state.apps[p.view]?.favicon ?? state.tabs[p.view]?.favicon, label: nameOf(p.view) })),
+    }))
+  const free = new Set(viewsInSpace(state, space).filter((v) => !groupOf(space, v) && canFill(state, pane, v)))
+  const all = suggest(state, views, history, query, pane, Infinity)
+  const searches = all.filter((s) => s.kind === 'search')
+  const rest = all.filter((s) => (s.kind === 'app' || s.kind === 'tab' ? free.has(s.target) : s.kind === 'history' || (s.kind === 'url' && !internalPage(s.target))))
+  return [...[...groups, ...rest].slice(0, Math.max(1, limit - searches.length)), ...searches]
 }
 
 /** A URL as people type it: no scheme, no www., no trailing slash. */

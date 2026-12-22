@@ -9,6 +9,8 @@ export interface AppDef {
   favicon?: string
   /** Mute OS notifications from this app. */
   muted?: boolean
+  /** The app whose login this one uses, when it is not its own: a temp tab that became an app keeps its login. */
+  login?: string
   /** How many times you have opened (switched to) this app, and when last: orders the Orbit screen. */
   opens?: number
   lastOpened?: number
@@ -21,10 +23,39 @@ export interface TempTab {
   id: string
   /** The app whose login (partition) this tab uses. '' for Orbit's own pages (orbit://settings). */
   appId: string
+  /** The app it was opened from, when that is not the one whose login it uses. Closing it goes back there. */
+  opener?: string
   url: string
   title?: string
   favicon?: string
 }
+
+/** One page in a Split View, and its share of the width (0..1). */
+export interface Pane {
+  view: string
+  w: number
+}
+
+/** Pages shown side by side: one row in the sidebar. */
+export interface SplitGroup {
+  id: string
+  panes: Pane[]
+  /** The pane you were in last. */
+  focus: string
+}
+
+/** A row in the sidebar: an app or tab (its view id), or a Split View. */
+export type Row = string | SplitGroup
+
+/** A folder among a space's apps. Folders do not go inside folders. */
+export interface Folder {
+  id: string
+  name: string
+  open: boolean
+  items: Row[]
+}
+
+export type Item = Row | Folder
 
 export interface Space {
   id: string
@@ -37,6 +68,10 @@ export interface Space {
   appIds: string[]
   /** Temporary tabs in this space, newest first. */
   tabIds: string[]
+  /** How the apps are arranged: rows, Split Views and folders (see layout.ts). Remembered. */
+  layout: Item[]
+  /** How the temp tabs are arranged. Gone with them when a new window starts. */
+  tabLayout: Row[]
 }
 
 export interface Settings {
@@ -63,10 +98,8 @@ export interface State {
   /** Apps shown as tiles at the top in every space. */
   favoriteIds: string[]
   activeSpaceId: string
-  /** The selected view (app id or tab id) in each space. */
+  /** The selected view (app id or tab id) in each space. In a Split View, the pane you are in; its other panes show too. */
   activeView: Record<string, string | undefined>
-  /** The second view shown in Split View, per space. */
-  splitView: Record<string, string | undefined>
   settings: Settings
 }
 
@@ -109,6 +142,14 @@ export interface RuntimeState {
   update?: UpdateInfo
   /** Your Orbit account and sync (set by the account feature). */
   account?: AccountInfo
+  /** The pane the pointer is over, so its part of the sidebar lights up too (and the other way round). */
+  hovered?: string
+  /** The folder being named in the sidebar. */
+  naming?: string
+  /** While something is dragged over the page: the panes as they would be. `view` is what is being dragged. */
+  preview?: { panes: Pane[]; view: string }
+  /** Width an extension's side panel takes on the right of the page area, its gap included. */
+  panelSpace: number
   /** The page the URL field shows, for the lock beside it and the site controls. */
   site?: SiteInfo
 }
@@ -175,7 +216,8 @@ export interface Rect {
 
 export type OverlayMode =
   | { kind: 'none' }
-  | { kind: 'command'; editUrl: boolean }
+  /** `pane`: choosing what goes in that empty pane; the bar sits over it. */
+  | { kind: 'command'; editUrl: boolean; pane?: string }
   | { kind: 'addApp'; spaceId: string; favorite: boolean }
   | { kind: 'addSpace' }
   | { kind: 'editApp'; appId: string }
@@ -192,8 +234,8 @@ export interface HistoryEntry {
 }
 
 export interface Suggestion {
-  kind: 'app' | 'tab' | 'history' | 'url' | 'search' | 'action'
-  /** View id for app or tab, url for history, url and search, the action's id for an action. */
+  kind: 'app' | 'tab' | 'history' | 'url' | 'search' | 'action' | 'group'
+  /** View id for app or tab, the Split View's id for a group, url for history, url and search, the action's id for an action. */
   target: string
   title: string
   subtitle: string
@@ -202,6 +244,8 @@ export interface Suggestion {
   appId?: string
   /** For an action: the emoji shown in place of a favicon. */
   glyph?: string
+  /** For a group: its panes. */
+  icons?: { favicon?: string; label: string }[]
 }
 
 /** Somewhere a link can open outside Orbit: another browser, in one of its profiles. */

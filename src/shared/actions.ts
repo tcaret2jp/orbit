@@ -2,6 +2,7 @@
 import type { Command } from './ipc'
 import type { State } from './types'
 import { activeSpace, appIdOfView } from './model'
+import { groupOf, MAX_PANES } from './layout'
 
 export interface Action {
   /** 'favorite', 'unfavorite', 'addApp', 'addSpace', 'editSpace', 'split', or 'space:<id>'. */
@@ -31,8 +32,8 @@ export function actionsFor(state: State, currentViewId?: string): Action[] {
     { id: 'addSpace', title: 'スペースを追加', keywords: 'スペースを追加 add space new 新規', glyph: '🪐' },
     { id: 'editSpace', title: `スペース「${space.name}」を編集`, keywords: 'スペースを編集 edit space rename 名前 色 アイコン', glyph: space.icon || '✏️' },
   )
-  if (currentViewId && appIdOfView(state, currentViewId)) {
-    out.push({ id: 'split', title: state.splitView[space.id] ? 'Split View を閉じる' : 'Split View にする', keywords: 'Split View split 分割 並べる', glyph: '◫' })
+  if (currentViewId && appIdOfView(state, currentViewId) && (groupOf(space, currentViewId)?.panes.length ?? 1) < MAX_PANES) {
+    out.push({ id: 'split', title: '横に画面を足す（Split View）', keywords: 'Split View split 分割 並べる 画面を足す', glyph: '◫' })
   }
   for (const sp of state.spaces) {
     if (sp.id === space.id) continue
@@ -50,7 +51,7 @@ export function commandFor(state: State, id: string, currentViewId?: string): Co
   if (id === 'addApp') return { type: 'openOverlay', mode: { kind: 'addApp', spaceId: space.id, favorite: false } }
   if (id === 'addSpace') return { type: 'openOverlay', mode: { kind: 'addSpace' } }
   if (id === 'editSpace') return { type: 'openOverlay', mode: { kind: 'editSpace', spaceId: space.id } }
-  if (id === 'split') return { type: 'toggleSplit' }
+  if (id === 'split') return { type: 'addPane' }
   if (id.startsWith('space:')) {
     const spaceId = id.slice('space:'.length)
     if (state.spaces.some((s) => s.id === spaceId)) return { type: 'selectSpace', spaceId }

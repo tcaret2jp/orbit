@@ -16,7 +16,6 @@ import {
   removeSpace,
   selectView,
   setFavorite,
-  toggleSplit,
   spaceOfView,
   isWebUrl,
 } from '../src/shared/model'
@@ -91,13 +90,11 @@ describe('review fixes', () => {
     s = closeTab(t.state, t.id)
     expect(currentView(s)).toBe(b.id)
   })
-  it('drops split and selection that point at removed things', () => {
+  it('drops a selection that points at removed things', () => {
     let s = defaultState()
     const a = addApp(s, { name: 'A', url: 'a.com' })
     const t = addTab(a.state, { appId: a.id, url: 'https://a.com/1' })
-    s = toggleSplit(t.state, a.id)
-    s = removeApp(s, a.id)
-    expect(s.splitView).toEqual({})
+    s = removeApp(t.state, a.id)
     expect(s.activeView).toEqual({})
   })
   it('finds the space of a view', () => {
@@ -110,25 +107,6 @@ describe('review fixes', () => {
     expect(isWebUrl(normalizeUrl('localhost:3000'))).toBe(true)
     expect(isWebUrl(normalizeUrl('file:///etc/passwd'))).toBe(false)
     expect(isWebUrl(normalizeUrl('javascript:alert(1)'))).toBe(false)
-  })
-})
-
-describe('split view', () => {
-  it('splits with the previous view and swaps when the other pane is picked', () => {
-    let s = defaultState()
-    const a = addApp(s, { name: 'A', url: 'a.com' })
-    const b = addApp(a.state, { name: 'B', url: 'b.com' })
-    s = toggleSplit(b.state, a.id)
-    expect(currentView(s)).toBe(b.id)
-    expect(s.splitView[s.activeSpaceId]).toBe(a.id)
-    s = selectView(s, a.id)
-    expect(currentView(s)).toBe(a.id)
-    expect(s.splitView[s.activeSpaceId]).toBe(b.id)
-    expect(toggleSplit(s).splitView[s.activeSpaceId]).toBeUndefined()
-  })
-  it('does nothing with a single view', () => {
-    const a = addApp(defaultState(), { name: 'A', url: 'a.com' })
-    expect(toggleSplit(a.state).splitView).toEqual({})
   })
 })
 
@@ -160,7 +138,6 @@ describe('normalize', () => {
     expect(s.tabs).toEqual({})
     expect(s.favoriteIds).toEqual([])
     expect(s.activeView).toEqual({})
-    expect(s.splitView).toEqual({})
     expect(normalize({ spaces: [null] }).spaces).toHaveLength(1)
   })
   it('keeps a good file as it is', () => {

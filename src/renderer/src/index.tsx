@@ -1,19 +1,21 @@
 // The sidebar, laid out like Arc: controls, URL, favorites, the space's pinned apps, temp tabs, space switcher.
 // With ?float=1 this page is the hidden sidebar sliding in over the page instead.
 import { render } from 'preact'
-import { useEffect, useRef, useState } from 'preact/hooks'
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import type { Command } from '../../shared/ipc'
-import type { AppDef, Settings, State, ViewInfo } from '../../shared/types'
-import { activeSpace, byUse, currentView, internalPage, isLightColor, SIDEBAR_MAX, SIDEBAR_MIN, sidebarWidthFor, STAGE_BG } from '../../shared/model'
+import type { Folder, Row, Settings, SplitGroup, State, ViewInfo } from '../../shared/types'
+import { activeSpace, byUse, currentView, internalPage, isLightColor, loginApp, SIDEBAR_MAX, SIDEBAR_MIN, sidebarWidthFor, STAGE_BG } from '../../shared/model'
+import { groupOf, isBlank, isFolder, isGroup, keyOf, MAX_PANES, PANE_GAP, rowsOf, viewsOf } from '../../shared/layout'
+import { currentPanes, dragDivider, shownIn } from '../../shared/split'
 import { recommendationsFor, siteOf } from '../../shared/recommend'
 import { newSwipe, swipeStep, type Swipe } from '../../shared/logic'
 import { Flyer, Stage, type Launch, type Satellite } from './Stage'
-import { Favicon, Icon, LockIcon } from './Icon'
+import { Favicon, FolderIcon, Icon, LockIcon } from './Icon'
+import { isHeld, startDrag, useDragView, type Dragged } from './drag'
 import { PinnedExtensions } from './Extensions'
 import { hostOf, orbit, useOrbit, type Snapshot } from './store'
 import './styles.css'
 
-type ListName = 'favorites' | 'pinned' | 'tabs'
 const send = (cmd: Command) => orbit().send(cmd)
 const FLOAT = new URLSearchParams(location.search).has('float')
 
@@ -28,31 +30,101 @@ function Unread({ n, settings }: { n: number; settings: Settings }) {
   return settings.badgeStyle === 'number' ? <span class="badge num">{n > 99 ? '99+' : n}</span> : <span class="badge dot" />
 }
 
-/** Drag and drop inside and between the lists. */
-function useDrag() {
-  const [over, setOver] = useState<string>()
-  const props = (list: ListName, id: string | null, index: number) => ({
-    draggable: id !== null,
-    onDragStart: (e: DragEvent) => id && e.dataTransfer?.setData('text/orbit', JSON.stringify({ list, id })),
-    onDragOver: (e: DragEvent) => {
-      e.preventDefault()
-      setOver(`${list}:${index}`)
-    },
-    onDragLeave: () => setOver(undefined),
-    onDrop: (e: DragEvent) => {
-      e.preventDefault()
-      e.stopPropagation()
-      setOver(undefined)
-      const raw = e.dataTransfer?.getData('text/orbit')
-      if (!raw) return
-      const from = JSON.parse(raw) as { list: ListName; id: string }
-      // Tabs only move among tabs; apps move between favorites and pinned.
-      if ((from.list === 'tabs') !== (list === 'tabs')) return
-      send({ type: 'move', list, id: from.id, index })
-    },
-    'data-over': over === `${list}:${index}` ? '' : undefined,
+/** A view's icon and name, wherever it is shown. */
+function faceOf(snap: Snapshot, id: string): { name: string; favicon?: string; own: boolean } {
+  const { state, runtime } = snap
+  const v = runtime.views[id]
+  const app = state.apps[id]
+  if (app) return { name: app.name, favicon: v?.favicon ?? app.favicon, own: false }
+  const tab = state.tabs[id]
+  if (!tab) return { name: '', own: false }
+  if (internalPage(tab.url)) return { name: '設定', own: true }
+  return { name: v?.title || tab.title || hostOf(tab.url), favicon: v?.favicon ?? tab.favicon, own: false }
+}
+
+function Face({ snap, id, size }: { snap: Snapshot; id: string; size?: number }) {
+  const f = faceOf(snap, id)
+  if (isBlank(id)) return <Icon name="plus" />
+  return f.own ? <Icon name="gear" /> : <Favicon src={f.favicon} label={f.name} size={size} />
+}
+
+/** Rows slide from where they were when their order changes (a drop, a folder opening), within the same space. */
+function useGlide(root: { current: HTMLElement | null }, space: string, order: string): void {
+  const last = useRef<{ space: string; order: string; at: Map<string, { x: number; y: number }> } | undefined>(undefined)
+  useLayoutEffect(() => {
+    const was = last.current
+    if (was?.space === space && was.order === order) return
+    const at = new Map<string, { x: number; y: number }>()
+    const still = matchMedia('(prefers-reduced-motion: reduce)').matches
+    for (const n of root.current?.querySelectorAll<HTMLElement>('[data-glide]') ?? []) {
+      const key = n.dataset.glide!
+      const to = { x: n.offsetLeft, y: n.offsetTop }
+      at.set(key, to)
+      if (!was || was.space !== space || still) continue
+      const from = was.at.get(key)
+      const how = { duration: 220, easing: 'cubic-bezier(0.2, 0.8, 0.3, 1)' }
+      if (!from) n.animate([{ opacity: 0, transform: 'translateY(-8px)' }, { opacity: 1, transform: 'none' }], how)
+      else if (from.x !== to.x || from.y !== to.y) n.animate([{ transform: `translate(${from.x - to.x}px, ${from.y - to.y}px)` }, { transform: 'none' }], how)
+    }
+    last.current = { space, order, at }
   })
-  return props
+}
+
+/** A folder's name while you type it. Enter or clicking elsewhere keeps it, Esc does not. */
+function FolderName({ folder }: { folder: Folder }) {
+  const input = useRef<HTMLInputElement>(null)
+  const done = useRef(false)
+  useEffect(() => {
+    input.current?.focus()
+    input.current?.select()
+    input.current?.scrollIntoView({ block: 'nearest' })
+  }, [])
+  const finish = (keep: boolean) => {
+    if (done.current) return
+    done.current = true
+    send({ type: 'updateFolder', id: folder.id, name: keep ? (input.current?.value ?? '') : folder.name })
+  }
+  return (
+    <input
+      ref={input}
+      defaultValue={folder.name}
+      aria-label="フォルダの名前"
+      spellcheck={false}
+      onClick={(e) => e.stopPropagation()}
+      onBlur={() => finish(true)}
+      onKeyDown={(e) => {
+        if (e.isComposing) return
+        if (e.key === 'Enter' || e.key === 'Escape') finish(e.key === 'Enter')
+      }}
+    />
+  )
+}
+
+/** What is being dragged, beside the pointer. */
+function Ghost({ snap }: { snap: Snapshot }) {
+  const drag = useDragView()
+  if (!drag) return null
+  const space = activeSpace(snap.state)
+  const { what, x, y } = drag
+  const item = what.from === 'item' ? [...space.layout, ...rowsOf(space.layout), ...space.tabLayout].find((i) => keyOf(i) === what.key) : what.key
+  if (!item) return null
+  return (
+    <div class="ghost" style={{ transform: `translate(${x + 10}px, ${y - 19}px)` }}>
+      {isFolder(item) ? (
+        <>
+          <FolderIcon open={false} />
+          <span class="label">{item.name}</span>
+        </>
+      ) : isGroup(item) ? (
+        item.panes.map((p) => <Face key={p.view} snap={snap} id={p.view} />)
+      ) : (
+        <>
+          <Face snap={snap} id={item} />
+          <span class="label">{faceOf(snap, item).name}</span>
+        </>
+      )}
+    </div>
+  )
 }
 
 /** The view the URL field and back/forward act on: the focused pane in Split View. */
@@ -75,10 +147,10 @@ function SidebarToggle({ pin }: { pin?: boolean }) {
   )
 }
 
-function SplitButton({ on }: { on: boolean }) {
+function SplitButton({ full }: { full: boolean }) {
   return (
-    <button class={`icon split-button ${on ? 'active' : ''}`} title="Split View (⌘⇧=)" onClick={() => send({ type: 'toggleSplit' })}>
-      <Icon name="split" />
+    <button class="icon split-button" title="横に画面を足す (⌘⇧=)" disabled={full} onClick={() => send({ type: 'addPane' })}>
+      <Icon name="addPane" />
     </button>
   )
 }
@@ -180,7 +252,7 @@ function TopBar({ snap }: { snap: Snapshot }) {
       </div>
       <div class="windowbar-right">
         <PinnedExtensions snap={snap} where="topbar" />
-        <SplitButton on={!!state.splitView[state.activeSpaceId]} />
+        <SplitButton full={currentPanes(state).length >= MAX_PANES} />
       </div>
     </div>
   )
@@ -204,7 +276,10 @@ function HomeFavicon({ id, src, label, away, size }: { id: string; src?: string;
 
 /** The sidebar. `floating`: slid in over the page while hidden, without the URL (it stays in the top bar). */
 function Sidebar({ snap, floating = false }: { snap: Snapshot; floating?: boolean }) {
-  const drag = useDrag()
+  const drag = useDragView()
+  const latest = useRef(snap)
+  latest.current = snap
+  const root = useRef<HTMLDivElement>(null)
   const wheel = useRef<Swipe>(newSwipe())
   const { state, runtime } = snap
   const space = activeSpace(state)
@@ -218,13 +293,12 @@ function Sidebar({ snap, floating = false }: { snap: Snapshot; floating?: boolea
     lastIndex.current = spaceIndex
   }
   const current = currentView(state)
-  const split = state.splitView[space.id]
+  const together = current ? groupOf(space, current) : undefined
   // The URL field and back/forward follow the focused pane in Split View.
   const focused = runtime.focusedViewId ?? current
   const info = (id: string): ViewInfo | undefined => runtime.views[id]
   // On the Orbit screen nothing is open yet, so nothing is lit.
-  const onClass = (id: string) => (runtime.home ? '' : current === id ? 'on' : split === id ? 'on split' : '')
-  const pinned = space.appIds.filter((id) => !state.favoriteIds.includes(id))
+  const onClass = (id: string) => (runtime.home ? '' : current === id ? 'on' : together?.panes.some((p) => p.view === id) ? 'on split' : '')
   const isMac = runtime.platform === 'darwin'
   const cur = focused ? info(focused) : undefined
   const width = sidebarWidthOf(snap)
@@ -238,31 +312,161 @@ function Sidebar({ snap, floating = false }: { snap: Snapshot; floating?: boolea
     if (shift) send({ type: 'shiftSpace', delta: shift })
   }
 
-  const appRow = (app: AppDef, index: number) => (
-    <div
-      key={app.id}
-      data-app={app.id}
-      data-site={siteOf(app.url)}
-      class={`row ${onClass(app.id)}`}
-      title={app.name}
-      onClick={() => send({ type: 'selectView', viewId: app.id })}
-      onContextMenu={(e) => {
-        e.preventDefault()
-        send({ type: 'contextMenu', target: 'app', id: app.id })
-      }}
-      {...drag('pinned', app.id, index)}
-    >
-      <HomeFavicon id={app.id} src={info(app.id)?.favicon ?? app.favicon} label={app.name} away={!!info(app.id)?.away} />
-      <span class="label">
-        {info(app.id)?.away && <span class="away-slash">/ </span>}
-        {app.name}
-      </span>
-      <Unread n={info(app.id)?.unread ?? 0} settings={state.settings} />
-    </div>
-  )
+  useGlide(root, space.id, JSON.stringify([state.favoriteIds, space.layout, space.tabLayout, current]))
+
+  const hold = (what: Dragged) => ({
+    onPointerDown: (e: PointerEvent) => {
+      // Of nested parts (a segment in its row) the inner one is held.
+      e.stopPropagation()
+      startDrag(e, what, () => latest.current)
+    },
+  })
+  const lifted = (key: string) => (drag?.what.key === key ? 'lifted' : '')
+  /** Pointing at a pane's part of the sidebar lights up the pane. */
+  const point = (id: string) => ({
+    onPointerEnter: () => !drag && together?.panes.some((p) => p.view === id) && send({ type: 'hover', view: id }),
+    onPointerLeave: () => !drag && runtime.hovered === id && send({ type: 'hover' }),
+  })
+  const act = (id: string) => ({
+    onClick: () => send({ type: 'selectView', viewId: id }),
+    onAuxClick: (e: MouseEvent) => e.button === 1 && state.tabs[id] && send({ type: 'closeTab', tabId: id }),
+    onContextMenu: (e: MouseEvent) => {
+      e.preventDefault()
+      send({ type: 'contextMenu', target: state.apps[id] ? 'app' : 'tab', id })
+    },
+  })
+
+  const viewRow = (id: string, list: string) => {
+    const app = state.apps[id]
+    const tab = state.tabs[id]
+    const v = info(id)
+    const face = faceOf(snap, id)
+    return (
+      <div
+        key={id}
+        data-item={id}
+        data-list={list}
+        data-glide={id}
+        data-app={app?.id}
+        data-site={app && siteOf(app.url)}
+        class={`row ${app ? '' : 'tab'} ${onClass(id)} ${lifted(id)} ${drag?.onto === id ? 'onto' : ''}`}
+        title={app ? app.name : face.own ? 'Orbit の設定' : `${face.name}\n${loginApp(state, tab.appId)?.name ?? ''} のログイン`}
+        {...act(id)}
+        {...hold({ key: id, from: 'view' })}
+      >
+        {app ? <HomeFavicon id={id} src={face.favicon} label={app.name} away={!!v?.away} /> : <Face snap={snap} id={id} />}
+        <span class="label">
+          {app && v?.away && <span class="away-slash">/ </span>}
+          {face.name}
+        </span>
+        <Unread n={v?.unread ?? 0} settings={state.settings} />
+        {tab && (
+          <button
+            class="icon close"
+            title="閉じる (⌘W)"
+            onClick={(e) => {
+              e.stopPropagation()
+              send({ type: 'closeTab', tabId: id })
+            }}
+          >
+            <Icon name="close" size={16} />
+          </button>
+        )}
+      </div>
+    )
+  }
+
+  /** A Split View: one row, a miniature of its panes (their order, widths and the one you are in). */
+  const groupRow = (g: SplitGroup, list: string) => {
+    const on = !runtime.home && together?.id === g.id
+    return (
+      <div
+        key={g.id}
+        data-item={g.id}
+        data-list={list}
+        data-glide={g.id}
+        class={`group-row ${on ? 'on' : ''} ${g.panes.length === 2 ? 'two' : ''} ${lifted(g.id)}`}
+      >
+        <span class="handle" {...hold({ key: g.id, from: 'item' })}>
+          <svg width="6" height="14" viewBox="0 0 6 14" fill="currentColor" aria-hidden="true">
+            <path d="M0 1h2v2H0zM4 1h2v2H4zM0 6h2v2H0zM4 6h2v2H4zM0 11h2v2H0zM4 11h2v2H4z" />
+          </svg>
+        </span>
+        {g.panes.map((p) => {
+          const id = p.view
+          const app = state.apps[id]
+          return (
+            <div
+              key={id}
+              data-seg={id}
+              data-app={app?.id}
+              data-site={app && siteOf(app.url)}
+              class={`seg ${on && current === id ? 'focus' : ''} ${on && runtime.hovered === id ? 'linked' : ''} ${isBlank(id) ? 'blank' : ''} ${lifted(id)}`}
+              style={{ flexGrow: p.w }}
+              title={faceOf(snap, id).name}
+              {...act(id)}
+              {...hold({ key: id, from: 'view' })}
+              {...point(id)}
+            >
+              <Face snap={snap} id={id} />
+              <span class="label">{faceOf(snap, id).name}</span>
+              <Unread n={info(id)?.unread ?? 0} settings={state.settings} />
+              <button
+                class="icon close"
+                aria-label="閉じる"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  send({ type: 'closePane', view: id })
+                }}
+              >
+                <Icon name="close" size={13} />
+              </button>
+            </div>
+          )
+        })}
+        {drag?.insert?.group === g.id && <i class="insert" style={{ left: `${drag.insert.left}px` }} />}
+      </div>
+    )
+  }
+
+  const row = (x: Row, list: string) => (isGroup(x) ? groupRow(x, list) : viewRow(x, list))
+
+  const folderRows = (f: Folder) => {
+    const shown = shownIn(f.items, f.open, runtime.home ? undefined : current)
+    const hidden = viewsOf(f.items.filter((x) => !shown.includes(x)))
+    const unread = hidden.reduce((n, id) => n + (info(id)?.unread ?? 0), 0)
+    return (
+      <>
+        <div
+          key={f.id}
+          data-item={f.id}
+          data-list="apps"
+          data-folder={f.open ? 'open' : 'closed'}
+          data-glide={f.id}
+          class={`row folder ${f.open ? 'open' : ''} ${lifted(f.id)} ${drag?.onto === f.id ? 'onto' : ''}`}
+          aria-expanded={f.open}
+          onClick={() => runtime.naming !== f.id && send({ type: 'updateFolder', id: f.id, open: !f.open })}
+          onContextMenu={(e) => {
+            e.preventDefault()
+            send({ type: 'contextMenu', target: 'folder', id: f.id })
+          }}
+          {...hold({ key: f.id, from: 'item' })}
+        >
+          <FolderIcon open={f.open} />
+          {runtime.naming === f.id ? <FolderName folder={f} /> : <span class="label">{f.name}</span>}
+          <Unread n={unread} settings={state.settings} />
+        </div>
+        {shown.length > 0 && (
+          <div key={`${f.id}-in`} class="folder-items">
+            {shown.map((x) => row(x, f.id))}
+          </div>
+        )}
+      </>
+    )
+  }
 
   return (
-    <div class={`sidebar ${isMac && !floating ? 'mac' : ''} ${floating ? 'floating' : ''}`} style={{ width: `${width}px` }} onWheel={onWheel}>
+    <div class={`sidebar ${isMac && !floating ? 'mac' : ''} ${floating ? 'floating' : ''}`} style={{ width: `${width}px` }} onWheel={onWheel} ref={root}>
       {/* Floating, the top bar keeps the controls and the URL; the pin sits in the space bar at the bottom instead. */}
       {!floating && (
         <>
@@ -284,7 +488,7 @@ function Sidebar({ snap, floating = false }: { snap: Snapshot; floating?: boolea
 
       {/* Favorites are one pool shared by every space, so the shelf stays even when empty and takes a drop. */}
       {state.favoriteIds.length === 0 ? (
-        <div class="pin-box" {...drag('favorites', null, 0)}>
+        <div class="pin-box" data-over={drag?.favorite !== undefined ? '' : undefined}>
           <Icon name="star" size={18} />
           <strong>Pin to Favorites</strong>
           <p>
@@ -294,22 +498,22 @@ function Sidebar({ snap, floating = false }: { snap: Snapshot; floating?: boolea
           </p>
         </div>
       ) : (
-        <div class="favorites" {...drag('favorites', null, state.favoriteIds.length)}>
+        <div class="favorites">
           {state.favoriteIds.map((id, i) => {
             const app = state.apps[id]
+            const last = i === state.favoriteIds.length - 1
+            const line = drag?.favorite === i ? 'line-before' : last && drag?.favorite === i + 1 ? 'line-after' : ''
             return (
               <div
                 key={id}
                 data-app={id}
                 data-site={siteOf(app.url)}
-                class={`tile ${onClass(id)}`}
+                data-glide={id}
+                class={`tile ${onClass(id)} ${runtime.hovered === id ? 'linked' : ''} ${lifted(id)} ${line}`}
                 title={`${app.name}（お気に入り・全スペース共通）`}
-                onClick={() => send({ type: 'selectView', viewId: id })}
-                onContextMenu={(e) => {
-                  e.preventDefault()
-                  send({ type: 'contextMenu', target: 'app', id })
-                }}
-                {...drag('favorites', id, i)}
+                {...act(id)}
+                {...hold({ key: id, from: 'tile' })}
+                {...point(id)}
               >
                 <HomeFavicon id={id} src={info(id)?.favicon ?? app.favicon} label={app.name} away={!!info(id)?.away} size={20} />
                 {info(id)?.away && <span class="away-dot" />}
@@ -327,7 +531,6 @@ function Sidebar({ snap, floating = false }: { snap: Snapshot; floating?: boolea
             e.preventDefault()
             send({ type: 'contextMenu', target: 'space', id: space.id })
           }}
-          {...drag('pinned', null, pinned.length)}
         >
           <button
             class="space-title"
@@ -337,6 +540,9 @@ function Sidebar({ snap, floating = false }: { snap: Snapshot; floating?: boolea
             <span class="space-icon">{space.icon}</span>
             <span class="label">{space.name}</span>
           </button>
+          <button class="icon small" title="新しいフォルダ" onClick={() => send({ type: 'addFolder' })}>
+            <Icon name="folderAdd" size={17} />
+          </button>
           <button
             class="icon small"
             title="アプリを追加 (⌘N)"
@@ -345,56 +551,166 @@ function Sidebar({ snap, floating = false }: { snap: Snapshot; floating?: boolea
             <Icon name="plus" size={14} />
           </button>
         </div>
-        {pinned.map((id, i) => appRow(state.apps[id], i))}
-        {pinned.length === 0 && (
+        {space.layout.map((x) => (isFolder(x) ? folderRows(x) : row(x, 'apps')))}
+        {space.layout.length === 0 && (
           <button class="row hint" onClick={() => send({ type: 'openOverlay', mode: { kind: 'addApp', spaceId: space.id, favorite: false } })}>
             <Icon name="plus" size={14} />
             <span class="label">アプリを追加（⌘N）</span>
           </button>
         )}
 
-        <div class="divider" {...drag('tabs', null, space.tabIds.length)} />
+        <div class="divider" />
 
-        {space.tabIds.map((id, i) => {
-          const tab = state.tabs[id]
-          const v = info(id)
-          const from = state.apps[tab.appId]?.name
-          const own = !!internalPage(tab.url)
-          return (
-            <div
-              key={id}
-              class={`row tab ${onClass(id)}`}
-              title={own ? 'Orbit の設定' : `${v?.title || tab.title || tab.url}\n${from} のログイン`}
-              onClick={() => send({ type: 'selectView', viewId: id })}
-              onAuxClick={(e) => e.button === 1 && send({ type: 'closeTab', tabId: id })}
-              onContextMenu={(e) => {
-                e.preventDefault()
-                send({ type: 'contextMenu', target: 'tab', id })
-              }}
-              {...drag('tabs', id, i)}
-            >
-              {own ? <Icon name="gear" /> : <Favicon src={v?.favicon ?? tab.favicon} label={v?.title || tab.title || hostOf(tab.url)} />}
-              <span class="label">{own ? '設定' : v?.title || tab.title || hostOf(tab.url)}</span>
-              <Unread n={v?.unread ?? 0} settings={state.settings} />
-              <button
-                class="icon close"
-                title="閉じる (⌘W)"
-                onClick={(e) => {
-                  e.stopPropagation()
-                  send({ type: 'closeTab', tabId: id })
-                }}
-              >
-                <Icon name="close" size={16} />
-              </button>
-            </div>
-          )
-        })}
+        {space.tabLayout.map((x) => row(x, 'tabs'))}
+        {drag?.line && <i class={`slot-line ${drag.line.inside ? 'inside' : ''}`} style={{ top: `${drag.line.top}px` }} />}
       </div>
 
       <UpdateNote />
       <SpaceBar state={state} pin={floating} />
       {!floating && <Resizer width={width} />}
     </div>
+  )
+}
+
+/**
+ * Around the pages of a Split View, which are views of their own drawn above this page: a bar on top of each, the ring
+ * round the one you are in, the dividers, an empty pane, and the gap that opens where something is being dragged to.
+ */
+function Panes({ snap }: { snap: Snapshot }) {
+  const { state, runtime } = snap
+  const latest = useRef(snap)
+  latest.current = snap
+  const box = useRef<HTMLDivElement>(null)
+  const own = currentPanes(state)
+  const panes = runtime.preview?.panes ?? own
+  if (panes.length < 2) return null
+  const current = currentView(state)
+  const gaps = PANE_GAP * (panes.length - 1)
+  let before = 0
+  const spots = panes.map((p, i) => {
+    const left = `calc((100% - ${gaps}px) * ${before} + ${PANE_GAP * i}px)`
+    before += p.w
+    return { ...p, left, width: `calc((100% - ${gaps}px) * ${p.w})` }
+  })
+  return (
+    <div class="panes" ref={box} style={{ marginRight: `${runtime.panelSpace}px` }}>
+      {spots.map((p) => {
+        const id = p.view
+        const v = runtime.views[id]
+        const focus = id === current
+        const style = { left: p.left, width: p.width }
+        if (!own.some((q) => q.view === id))
+          return (
+            <div key={id} class="pane gap" style={style}>
+              <Face snap={snap} id={id} size={24} />
+            </div>
+          )
+        if (isBlank(id)) return <div key={id} class="pane blank focus" style={style} />
+        return (
+          <div
+            key={id}
+            class={`pane ${focus ? 'focus' : ''} ${runtime.hovered === id ? 'linked' : ''} ${runtime.preview?.view === id ? 'lifted' : ''}`}
+            style={style}
+            onPointerEnter={() => send({ type: 'hover', view: id })}
+            onPointerLeave={() => send({ type: 'hover' })}
+          >
+            <div
+              class="pane-bar"
+              onClick={() => !focus && send({ type: 'selectView', viewId: id })}
+              onPointerDown={(e) => startDrag(e, { key: id, from: 'view' }, () => latest.current)}
+            >
+              <div class="pane-start">
+                {focus && (
+                  <>
+                    <button class="icon" title="戻る (⌘[)" disabled={!v?.canGoBack} onClick={() => send({ type: 'back' })}>
+                      <Icon name="back" />
+                    </button>
+                    <button class="icon" title="進む (⌘])" disabled={!v?.canGoForward} onClick={() => send({ type: 'forward' })}>
+                      <Icon name="forward" />
+                    </button>
+                  </>
+                )}
+              </div>
+              <span class="pane-host">{faceOf(snap, id).own ? '設定' : hostOf(v?.url ?? state.apps[id]?.url ?? state.tabs[id]?.url)}</span>
+              <div class="pane-end">
+                {focus && own.length < MAX_PANES && (
+                  <button class="icon pane-add" title="横に画面を足す (⌘⇧=)" onClick={() => send({ type: 'addPane', after: id })}>
+                    <Icon name="addPane" />
+                  </button>
+                )}
+                <button
+                  class="icon"
+                  aria-label="閉じる"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    send({ type: 'closePane', view: id })
+                  }}
+                >
+                  <Icon name="close" />
+                </button>
+              </div>
+            </div>
+          </div>
+        )
+      })}
+      {!runtime.preview && spots.slice(1).map((p, i) => <Grip key={i} at={i} left={p.left} box={box} state={state} />)}
+    </div>
+  )
+}
+
+/** The divider between two panes: drag to change their widths, double-click to make every pane the same. */
+function Grip({ at, left, box, state }: { at: number; left: string; box: { current: HTMLDivElement | null }; state: State }) {
+  const [active, setActive] = useState(false)
+  const stop = useRef<(() => void) | undefined>(undefined)
+  useEffect(() => () => stop.current?.(), [])
+  const group = groupOf(activeSpace(state), currentView(state))
+  /** Followed on the window, not on the divider: it moves with the pages, and must not lose the pointer on the way. */
+  const hold = (e: PointerEvent, g: SplitGroup) => {
+    stop.current?.()
+    const widths = g.panes.map((p) => p.w)
+    const room = Math.max(1, (box.current?.clientWidth ?? 1) - PANE_GAP * (widths.length - 1))
+    let next: number[] | undefined
+    let frame: number | undefined
+    const flush = () => {
+      frame = undefined
+      if (next) send({ type: 'resizePanes', group: g.id, widths: next })
+      next = undefined
+    }
+    const move = (m: PointerEvent) => {
+      if (m.pointerId !== e.pointerId || !m.buttons) return
+      next = dragDivider(widths, at, (m.clientX - e.clientX) / room)
+      // One update per frame: each one resizes the pages too.
+      frame ??= requestAnimationFrame(flush)
+    }
+    const end = (m?: PointerEvent) => {
+      if (m && m.pointerId !== e.pointerId) return
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', end)
+      window.removeEventListener('pointercancel', end)
+      stop.current = undefined
+      if (frame !== undefined) cancelAnimationFrame(frame)
+      flush()
+      setActive(false)
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', end)
+    window.addEventListener('pointercancel', end)
+    stop.current = () => end()
+    setActive(true)
+  }
+  if (!group) return null
+  return (
+    <div
+      class={`grip ${active ? 'on' : ''}`}
+      style={{ left: `calc(${left} - ${PANE_GAP}px)` }}
+      onPointerDown={(e) => {
+        if (e.button !== 0) return
+        e.preventDefault()
+        ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
+        hold(e, group)
+      }}
+      onDblClick={() => send({ type: 'resizePanes', group: group.id, widths: group.panes.map(() => 1) })}
+    />
   )
 }
 
@@ -515,17 +831,20 @@ function FloatRoot() {
   if (!snap) return null
   applySpaceColor(activeSpace(snap.state).color, false)
   return (
-    <div
-      key={round}
-      class={`float-wrap ${phase}`}
-      onMouseEnter={() => setPhase('in')}
-      onMouseLeave={() => setPhase('out')}
-      onAnimationEnd={(e) => {
-        if (phase === 'out' && e.target === e.currentTarget) send({ type: 'floatSidebar', show: false })
-      }}
-    >
-      <Sidebar snap={snap} floating />
-    </div>
+    <>
+      <div
+        key={round}
+        class={`float-wrap ${phase}`}
+        onMouseEnter={() => setPhase('in')}
+        onMouseLeave={() => !isHeld() && setPhase('out')}
+        onAnimationEnd={(e) => {
+          if (phase === 'out' && e.target === e.currentTarget) send({ type: 'floatSidebar', show: false })
+        }}
+      >
+        <Sidebar snap={snap} floating />
+      </div>
+      <Ghost snap={snap} />
+    </>
   )
 }
 
@@ -628,7 +947,7 @@ function Root() {
             <Sidebar snap={snap} />
           ))}
         <div class={`stage-slot ${topBar ? '' : 'no-topbar'} ${sidebarHidden ? 'no-sidebar' : ''}`}>
-          {!showStage && !home && currentView(snap.state) && <div class="page-frame" />}
+          {!showStage && (currentPanes(snap.state).length > 1 || snap.runtime.preview ? <Panes snap={snap} /> : currentView(snap.state) && <div class="page-frame" />)}
         </div>
       </div>
       {showStage && (
@@ -663,6 +982,7 @@ function Root() {
           />
         </div>
       )}
+      <Ghost snap={snap} />
       {flyer && <Flyer key={flyer.id} launch={flyer} onDone={() => setFlyer(undefined)} />}
     </div>
   )

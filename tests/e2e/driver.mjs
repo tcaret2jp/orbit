@@ -56,7 +56,7 @@ export function addExtension(userData, from = join(here, 'fixture'), change = (m
   return id
 }
 
-export async function launch({ apps = 2, extensions = [undefined], keep, env = {} } = {}) {
+export async function launch({ apps = 2, extensions = [undefined], spaces = [], keep, env = {} } = {}) {
   const dir = keep ?? mkdtempSync(join(tmpdir(), 'orbit-e2e-'))
   const server = createServer((req, res) => {
     const to = new URL(req.url, WEB).searchParams.get('to')
@@ -71,8 +71,8 @@ export async function launch({ apps = 2, extensions = [undefined], keep, env = {
     const list = Array.from({ length: apps }, (_, i) => ({ id: `app${i + 1}`, name: `App ${i + 1}`, url: `${WEB}/app${i + 1}` }))
     writeFileSync(join(dir, 'state.json'), JSON.stringify({
       apps: Object.fromEntries(list.map((a) => [a.id, a])), tabs: {}, favoriteIds: [],
-      spaces: [{ id: 'space1', name: 'Test', appIds: list.map((a) => a.id), tabIds: [], color: '#7c6cf0' }],
-      activeSpaceId: 'space1', activeView: {}, splitView: {}, settings: { pinnedExtensions: ids },
+      spaces: [{ id: 'space1', name: 'Test', appIds: list.map((a) => a.id), tabIds: [], color: '#dcd6f7' }, ...spaces],
+      activeSpaceId: 'space1', activeView: {}, settings: { pinnedExtensions: ids },
     }))
   }
   const electron = createRequire(import.meta.url)('electron')
@@ -99,13 +99,19 @@ export async function launch({ apps = 2, extensions = [undefined], keep, env = {
     const c = await connect(t.webSocketDebuggerUrl)
     try { return await c.eval(code, extra) } finally { c.close() }
   }
+  /** Stay connected to the first target that matches (for mouse and keys). */
+  const open = async (match) => {
+    const t = (await targets()).find(match)
+    if (!t) throw new Error('no such page')
+    return connect(t.webSocketDebuggerUrl)
+  }
   const mainUrl = await until('the main process', async () => (await (await fetch(`http://127.0.0.1:${INSPECT}/json/list`)).json())[0]?.webSocketDebuggerUrl)
   const main = await connect(mainUrl)
   const inMain = (code) => main.eval(`(async () => { const { BrowserWindow, webContents, session, app } = process.mainModule.require('electron'); ${code} })()`)
   const ui = (code) => at((t) => /renderer\/index\.html$/.test(t.url), code)
   await until('the window', () => ui('!!window.orbit && document.readyState === "complete"'))
   return {
-    dir, ids, targets, until, at, inMain, ui, output: () => output,
+    dir, ids, targets, until, at, open, inMain, ui, output: () => output,
     cmd: (c) => ui(`window.orbit.send(${JSON.stringify(c)})`),
     state: () => ui('window.orbit.init().then((x) => JSON.parse(JSON.stringify(x)))'),
     async stop(remove = !keep) {

@@ -1,5 +1,5 @@
 // Messages between the window UI (sidebar, overlay) and the main process.
-import type { BrowserTarget, OpenTarget, OverlayMode, RuntimeState, Settings, State, Suggestion } from './types'
+import type { BrowserTarget, OpenTarget, OverlayMode, Pane, RuntimeState, Settings, State, Suggestion } from './types'
 
 export type Command =
   | { type: 'selectView'; viewId: string }
@@ -18,7 +18,24 @@ export type Command =
   | { type: 'updateApp'; appId: string; name: string; url: string }
   | { type: 'addSpace'; name: string; icon: string; color: string }
   | { type: 'updateSpace'; spaceId: string; name: string; icon: string; color: string }
-  | { type: 'move'; list: 'favorites' | 'pinned' | 'tabs'; id: string; index: number }
+  /** Put an app among the favorites, at `index`. */
+  | { type: 'favoriteAt'; appId: string; index: number }
+  /** Move a row, Split View or folder (`item`: its id) in the sidebar: before `before`, or to the end of the apps, the
+   *  temp tabs or a folder (`list`: its id). `unpin`: a favorite dragged off its tile. */
+  | { type: 'place'; item: string; list: string; before?: string; unpin?: boolean }
+  /** Show a view side by side with `target` (a Split View's id, or a view), as pane `index`. */
+  | { type: 'join'; view: string; target: string; index: number }
+  /** An empty pane beside `after` (the pane you are in), with the command bar over it. */
+  | { type: 'addPane'; after?: string }
+  /** Take a pane out of its Split View: a temp tab closes, an app goes back to its own row. */
+  | { type: 'closePane'; view: string }
+  | { type: 'resizePanes'; group: string; widths: number[] }
+  | { type: 'addFolder' }
+  | { type: 'updateFolder'; id: string; name?: string; open?: boolean }
+  /** The pointer is over this view's part of the sidebar or its pane. */
+  | { type: 'hover'; view?: string }
+  /** Something is being dragged in the sidebar; `preview`: the panes as they would be if dropped now. */
+  | { type: 'drag'; on: boolean; preview?: { panes: Pane[]; view: string } }
   | { type: 'setFavorite'; appId: string; favorite: boolean }
   | { type: 'pick'; suggestion: Suggestion }
   /** Run an action picked in the command bar (see shared/actions.ts). */
@@ -39,9 +56,8 @@ export type Command =
   | { type: 'clearSiteData' }
   /** Right-click on an extension in the site controls: pin it, remove it, manage extensions. */
   | { type: 'extensionMenu'; id: string }
-  | { type: 'contextMenu'; target: 'app' | 'tab' | 'space'; id: string }
+  | { type: 'contextMenu'; target: 'app' | 'tab' | 'space' | 'folder'; id: string }
   | { type: 'peekToTab' }
-  | { type: 'toggleSplit' }
   | { type: 'installExtension'; idOrUrl: string }
   | { type: 'removeExtension'; id: string }
   | { type: 'openWebStore' }

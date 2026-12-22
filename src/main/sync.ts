@@ -137,7 +137,9 @@ async function syncStateOnce(t: ReturnType<typeof token>): Promise<void> {
     if (!live(t)) return
     // Show it. A change made in the last moment (between the check and now) waits for the next round.
     if (canon(snapshot(o.state)) === canon(snapshot(start))) {
-      if (canon(next) !== canon(start)) o.applySynced({ ...next, activeSpaceId: o.state.activeSpaceId, activeView: o.state.activeView, splitView: o.state.splitView })
+      // Onto the state of this moment: a tab opened, or a folder closed, while this round was working stays so.
+      const fresh = applyDoc(o.state, merged)
+      if (canon(fresh) !== canon(o.state)) o.applySynced(fresh)
     } else {
       again = true
     }

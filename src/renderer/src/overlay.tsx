@@ -3,7 +3,9 @@ import { render } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
 import type { Command } from '../../shared/ipc'
 import type { BrowserTarget, OpenTarget, OverlayMode, State, Suggestion } from '../../shared/types'
-import { activeSpace, appIdOfView, currentView, internalPage, isColor, isWebUrl, normalizeUrl, SPACE_COLORS, viewsInSpace } from '../../shared/model'
+import { activeSpace, appIdOfView, currentView, internalPage, isColor, isWebUrl, normalizeUrl, SPACE_COLORS, sidebarWidthFor, viewsInSpace } from '../../shared/model'
+import { PANE_GAP } from '../../shared/layout'
+import { currentPanes } from '../../shared/split'
 import { completionFor, looksLikeUrl, searchUrl, SEARCH_ENGINES } from '../../shared/logic'
 import { Favicon, Icon, LockIcon } from './Icon'
 import { ActionButton, useActions } from './Extensions'
@@ -117,6 +119,14 @@ function WhereStep({ snap, pending, onBack }: { snap: Snapshot; pending: Pending
 const KIND_LABEL: Partial<Record<Suggestion['kind'], string>> = { app: 'アプリ', tab: 'タブ', history: '履歴', action: '操作' }
 
 function ResultIcon({ it }: { it: Suggestion }) {
+  if (it.kind === 'group')
+    return (
+      <span class="result-set">
+        {it.icons?.map((x, i) => (
+          <Favicon key={i} src={x.favicon} label={x.label} />
+        ))}
+      </span>
+    )
   if (it.kind === 'history') return <Icon name="history" />
   if (it.kind === 'url') return <Icon name="arrow" />
   if (it.kind === 'search') return <Icon name="search" />
@@ -128,8 +138,9 @@ function ResultIcon({ it }: { it: Suggestion }) {
  * The command bar (⌘T / Control+T): apps, tabs and history, plus a typed URL or phrase to search.
  * URLs and searches go on to a second step that asks where to open them, like Switchbar.
  * With `editUrl` (clicking the URL) it changes the current tab's URL instead.
+ * With `pane` it sits over that empty pane, and what you choose opens there.
  */
-function CommandBar({ snap, editUrl }: { snap: Snapshot; editUrl: boolean }) {
+function CommandBar({ snap, editUrl, pane }: { snap: Snapshot; editUrl: boolean; pane?: string }) {
   const { state, runtime } = snap
   const current = runtime.focusedViewId ?? currentView(state)
   const currentUrl = current ? (runtime.views[current]?.url ?? '') : ''
@@ -197,7 +208,8 @@ function CommandBar({ snap, editUrl }: { snap: Snapshot; editUrl: boolean }) {
   }
 
   const choose = (pick: Suggestion) => {
-    if (pick.kind === 'action') send({ type: 'runAction', id: pick.target })
+    if (pane) send({ type: 'pick', suggestion: pick })
+    else if (pick.kind === 'action') send({ type: 'runAction', id: pick.target })
     else if (editUrl || pick.kind === 'app' || pick.kind === 'tab') send({ type: 'pick', suggestion: pick })
     else toOpen(pick.target, pick.kind === 'url' ? pick.target : pick.title)
   }
@@ -214,6 +226,10 @@ function CommandBar({ snap, editUrl }: { snap: Snapshot; editUrl: boolean }) {
       choose(pick)
     } else if (editUrl && typed && typed !== currentUrl) {
       send({ type: 'navigate', url: typed })
+    } else if (pane && typed) {
+      if (looksLikeUrl(typed)) send({ type: 'pick', suggestion: { kind: 'url', target: typed, title: typed, subtitle: '' } })
+      // Results for this text are not in yet: take the first of them once they are, not a search for an app's name.
+      else void orbit().suggest(typed).then((r) => r[0] && send({ type: 'pick', suggestion: r[0] }))
     } else if (typed && looksLikeUrl(typed)) {
       toOpen(typed, typed)
     } else if (typed && !editUrl && itemsFor !== query) {
@@ -226,19 +242,19 @@ function CommandBar({ snap, editUrl }: { snap: Snapshot; editUrl: boolean }) {
 
   const backdrop = (e: MouseEvent) => e.target === e.currentTarget && close()
   return (
-    <div class="backdrop palette" onMouseDown={backdrop}>
+    <div class={`backdrop palette ${pane ? 'in-pane' : ''}`} onMouseDown={backdrop}>
       {/* A fixed-height slot in the middle of the window, so the bar stays put as results come and go. */}
-      <div class="palette-slot" onMouseDown={backdrop}>
+      <div class="palette-slot" style={pane ? overPane(snap, pane) : undefined} onMouseDown={backdrop}>
         {pending ? (
           <WhereStep snap={snap} pending={pending} onBack={() => setPending(undefined)} />
         ) : (
           <div class="panel command">
             <div class="command-input">
-              <span class="command-lead">{items[sel] && itemsFor === query ? <ResultIcon it={items[sel]} /> : <Icon name="search" />}</span>
+              <span class="command-lead">{items[sel] && itemsFor === query && items[sel].kind !== 'group' ? <ResultIcon it={items[sel]} /> : <Icon name="search" />}</span>
               <input
                 ref={input}
                 value={completion ?? query}
-                placeholder={editUrl ? 'URL を入力（このタブで開きます）' : 'アプリ・タブ・履歴・操作を探す、URL や検索語を入力'}
+                placeholder={pane ? '検索または URL を入力' : editUrl ? 'URL を入力（このタブで開きます）' : 'アプリ・タブ・履歴・操作を探す、URL や検索語を入力'}
                 spellcheck={false}
                 onInput={(e) => {
                   const t = (e as InputEvent).inputType ?? ''
@@ -269,13 +285,15 @@ function CommandBar({ snap, editUrl }: { snap: Snapshot; editUrl: boolean }) {
             </div>
             {items.length > 0 && (
               <div class="results" ref={list}>
+                {/* Only a pointer that moves picks a row: one resting where the bar opens must not take Enter from the first. */}
                 {items.map((it, i) => (
-                  <div key={it.kind + it.target} class={`result ${i === sel ? 'on' : ''}`} onMouseEnter={() => setSel(i)} onClick={() => choose(it)}>
+                  <div key={it.kind + it.target} class={`result ${i === sel ? 'on' : ''}`} onMouseMove={(e) => (e.movementX || e.movementY) && setSel(i)} onClick={() => choose(it)}>
                     <ResultIcon it={it} />
                     <span class="label">
                       {it.title}
-                      {it.subtitle && it.subtitle !== it.title && it.kind !== 'action' && <span class="result-sub"> — {it.subtitle}</span>}
+                      {it.subtitle && it.subtitle !== it.title && it.kind !== 'action' && it.kind !== 'group' && <span class="result-sub"> — {it.subtitle}</span>}
                     </span>
+                    {it.kind === 'group' && <small>{it.subtitle}</small>}
                     {KIND_LABEL[it.kind] && <small class="kind">{KIND_LABEL[it.kind]}</small>}
                   </div>
                 ))}
@@ -286,6 +304,19 @@ function CommandBar({ snap, editUrl }: { snap: Snapshot; editUrl: boolean }) {
       </div>
     </div>
   )
+}
+
+/** Centred over the pane, as far as the window has room. */
+function overPane(snap: Snapshot, pane: string): Record<string, string> {
+  const { state, runtime } = snap
+  const panes = currentPanes(state)
+  const i = Math.max(0, panes.findIndex((p) => p.view === pane))
+  const left = state.settings.sidebarHidden ? 8 : sidebarWidthFor(state.settings.sidebarWidth, window.innerWidth)
+  const room = window.innerWidth - left - 8 - runtime.panelSpace - PANE_GAP * (panes.length - 1)
+  const before = panes.slice(0, i).reduce((a, p) => a + p.w, 0)
+  const middle = left + (before + (panes[i]?.w ?? 1) / 2) * room + PANE_GAP * i
+  const width = Math.min(520, window.innerWidth - 24)
+  return { width: `${width}px`, left: `${Math.max(12, Math.min(middle - width / 2, window.innerWidth - width - 12))}px` }
 }
 
 function Dialog({ title, children, onSubmit }: { title: string; children: preact.ComponentChildren; onSubmit: () => void }) {
@@ -604,7 +635,7 @@ function Overlay() {
   const mode = snap.overlay
   switch (mode.kind) {
     case 'command':
-      return <CommandBar key={String(mode.editUrl)} snap={snap} editUrl={mode.editUrl} />
+      return <CommandBar key={`${mode.editUrl}${mode.pane ?? ''}`} snap={snap} editUrl={mode.editUrl} pane={mode.pane} />
     case 'addApp':
     case 'editApp':
       return <AppDialog key={JSON.stringify(mode)} state={snap.state} mode={mode} />

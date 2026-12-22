@@ -4,10 +4,12 @@ import type { MenuItemConstructorOptions } from 'electron'
 import { join } from 'node:path'
 import { execFile } from 'node:child_process'
 import { CH, type Command, type InitPayload } from '../shared/ipc'
-import type { Device, OpenTarget, OverlayMode, Rect, RuntimeState, SiteInfo, State, ViewInfo } from '../shared/types'
+import type { Device, OpenTarget, OverlayMode, Pane, Rect, RuntimeState, SiteInfo, State, Suggestion, ViewInfo, Space } from '../shared/types'
 import * as M from '../shared/model'
+import * as Split from '../shared/split'
+import { foldersOf, groupOf, groupsOf, isBlank, neighbour, PANE_BAR, paneSpans } from '../shared/layout'
 import { commandFor } from '../shared/actions'
-import { decideOpen, isAwayFromHome, shouldGoHome, suggest, unreadFromTitle } from '../shared/logic'
+import { decideOpen, isAwayFromHome, shouldGoHome, suggest, suggestForPane, unreadFromTitle } from '../shared/logic'
 import { extensionOf } from '../shared/extensions'
 import { opensOwnPage } from './extension-api'
 import { HistoryFile, StateFile } from './files'
@@ -126,10 +128,13 @@ export class Orbit {
   private floatTimer: NodeJS.Timeout | undefined
   /** Orbit's own pages open as tabs (the settings tab), by view id. */
   private readonly internal = new Set<string>()
-  /** The pane with keyboard focus when Split View is on. */
-  private focusedView: string | undefined
-  /** The view shown before the current one, per space; Split View opens it in the other pane. */
-  private previousView = new Map<string, string>()
+  /** The view the pointer is over, in the sidebar or its pane (sent to the UI, which lights up the other side). */
+  private hovered: string | undefined
+  /** The folder being named in the sidebar. */
+  private naming: string | undefined
+  /** Something is being dragged in the sidebar, and the panes as they would be if it were dropped now. */
+  private dragging = false
+  private preview: { panes: Pane[]; view: string } | undefined
   private peek: { view: WebContentsView; appId: string } | undefined
   /** A new window starts at the Orbit screen; the first app you open leaves it. */
   private home = true
@@ -327,17 +332,21 @@ export class Orbit {
     if (!this.home) {
       const shown = M.currentView(next)
       if (shown !== this.lastShown) {
+        // Going from one pane to the next opens nothing.
+        const beside = !!shown && groupOf(M.activeSpace(next), shown)?.panes.some((p) => p.view === this.lastShown)
         this.lastShown = shown
-        if (shown && next.apps[shown]) next = M.noteOpen(next, shown, Date.now())
+        if (shown && next.apps[shown] && !beside) next = M.noteOpen(next, shown, Date.now())
       }
     }
-    const spaceChanged = next.activeSpaceId !== this.state.activeSpaceId
     const hiddenChanged = next.settings.sidebarHidden !== this.state.settings.sidebarHidden
     const colorChanged = M.windowColor(next, this.home) !== M.windowColor(this.state, this.home)
-    const before = M.currentView(this.state)
-    const after = M.currentView(next)
-    if (!spaceChanged && before && after && before !== after) this.previousView.set(next.activeSpaceId, before)
-    if (after !== before) this.focusedView = after
+    // A tab that becomes an app keeps its page: where it is now is the app's home.
+    for (const id of Object.keys(this.state.tabs)) {
+      const wc = next.apps[id] && this.views.get(id)?.webContents
+      if (!wc) continue
+      if (wc.isLoading()) this.homeLoading.set(id, false)
+      else this.homeLanding.set(id, wc.getURL())
+    }
     this.store.set(next)
     for (const hook of this.stateHooks) hook(next)
     if (colorChanged) this.win.setBackgroundColor(M.windowColor(next, this.home))
@@ -351,6 +360,9 @@ export class Orbit {
     this.stateTimer = undefined
     this.broadcast(CH.state, next)
     if (reshow) this.show()
+    // The command bar was choosing for an empty pane of the space you left.
+    const pane = this.overlayPane()
+    if (pane && !groupOf(M.activeSpace(this.state), pane)) this.closeOverlay()
   }
 
   /**
@@ -375,14 +387,17 @@ export class Orbit {
   /** Show a state that came from your other computers: pages of apps and tabs it no longer has close. */
   applySynced(next: State): void {
     if (this.disposed) return
+    this.replaceState(next)
+  }
+
+  /** Show a state that may have lost apps and tabs: their pages close, and logins no app uses any more are forgotten. */
+  private replaceState(next: State): void {
     const before = this.state
     this.setState(next)
-    for (const id of Object.keys(before.apps)) {
-      if (next.apps[id]) continue
-      this.destroyView(id)
-      this.forgetApp(id)
-    }
-    for (const id of Object.keys(before.tabs)) if (!next.tabs[id]) this.destroyView(id)
+    const there = (id: string) => !!this.state.apps[id] || !!this.state.tabs[id]
+    for (const id of [...Object.keys(before.apps), ...Object.keys(before.tabs)]) if (!there(id)) this.destroyView(id)
+    const logins = new Set(Object.keys(before.apps).filter((id) => !this.state.apps[id]).map((id) => M.loginOf(before, id)))
+    for (const login of logins) if (!M.loginApp(this.state, login)) this.forgetApp(login)
   }
 
   /**
@@ -391,7 +406,7 @@ export class Orbit {
    */
   addSentTab(url: string, appIdHint?: string): string | undefined {
     if (this.disposed || !M.isWebUrl(url)) return undefined
-    const appId = appIdHint && this.state.apps[appIdHint] ? appIdHint : this.loginForNewTab()
+    const appId = appIdHint && M.loginApp(this.state, appIdHint) ? appIdHint : this.loginForNewTab()
     if (!appId) return undefined
     const { state, id } = M.addTab(this.state, { appId, url, select: false })
     this.setState(state)
@@ -440,7 +455,7 @@ export class Orbit {
 
   isVisible(viewId: string): boolean {
     if (this.home || this.launching) return false
-    return M.currentView(this.state) === viewId || this.state.splitView[this.state.activeSpaceId] === viewId
+    return Split.currentPanes(this.state).some((p) => p.view === viewId)
   }
 
   bumpUnread(viewId: string): void {
@@ -544,14 +559,36 @@ export class Orbit {
       this.info.delete(viewId)
       if (this.state.tabs[viewId]) this.setState(M.closeTab(this.state, viewId))
     })
-    wc.on('focus', () => {
-      if (this.focusedView !== viewId) {
-        this.focusedView = viewId
-        this.scheduleRuntime()
-      }
-    })
+    wc.on('focus', () => this.paneFocused(viewId))
+    this.watchPointer(viewId, wc)
     this.scheduleRuntime()
     return view
+  }
+
+  /** You clicked into another pane of the Split View: it is the one you are in now. */
+  private paneFocused(viewId: string): void {
+    if (this.overlay.kind !== 'none' || !this.isVisible(viewId) || M.currentView(this.state) === viewId) return
+    const panel = this.sidePanel()
+    this.setState(M.selectView(this.state, viewId), false)
+    // The side panel goes with the pane you are in.
+    if (this.sidePanel() !== panel) return this.show()
+    for (const hook of this.selectHooks) hook(this.views.get(viewId))
+    this.scheduleRuntime()
+  }
+
+  private watchPointer(viewId: string, wc: WebContents): void {
+    wc.on('input-event', (_e, input) => {
+      if (input.type === 'mouseLeave') this.setHovered(undefined, viewId)
+      else if (input.type === 'mouseMove' || input.type === 'mouseEnter') this.setHovered(viewId)
+    })
+  }
+
+  /** `leaving`: only if the pointer was over that one. */
+  private setHovered(viewId: string | undefined, leaving?: string): void {
+    const next = viewId && Split.currentPanes(this.state).length > 1 && this.isVisible(viewId) ? viewId : undefined
+    if (next === this.hovered || (leaving && this.hovered !== leaving)) return
+    this.hovered = next
+    this.scheduleRuntime()
   }
 
   /** Show the settings tab (there is only one), scrolled to a section. */
@@ -576,8 +613,12 @@ export class Orbit {
     const id = this.activeViewId() ?? M.currentView(s)
     const own = id ? M.appIdOfView(s, id) : undefined
     if (own) return own
+    // From an empty pane: the login of the page beside it.
+    const group = id ? groupOf(M.activeSpace(s), id) : undefined
+    const beside = group && [neighbour(group, id!), ...group.panes.map((p) => p.view)].map((v) => v && M.appIdOfView(s, v)).find((a): a is string => !!a)
+    if (beside) return beside
     const here = M.viewsInSpace(s, M.activeSpace(s)).map((v) => M.appIdOfView(s, v)).find((a): a is string => !!a)
-    return here ?? Object.keys(s.apps)[0]
+    return here ?? Object.keys(s.apps).map((a) => M.loginOf(s, a))[0]
   }
 
   /** Open a URL from the command bar where it was chosen to go. */
@@ -603,15 +644,23 @@ export class Orbit {
     // A space: its first app's login (the one at the top of its sidebar).
     const space = target.kind === 'space' ? this.state.spaces.find((sp) => sp.id === target.spaceId) : undefined
     const appId = target.kind === 'space' ? space?.appIds.find((a) => this.state.apps[a]) : target.appId
-    if (!appId || !this.state.apps[appId]) return
+    if (!appId || !M.loginApp(this.state, appId)) return
     // chrome:// pages Electron has (chrome://gpu …) are allowed here only, because you typed them.
     if (!M.isWebUrl(normal) && !M.isChromeUrl(normal)) return
     this.closeOverlay()
     this.leaveHome()
     // The new tab goes into the space you picked, or the space the app lives in (favorites: where you are).
-    const home = space ?? this.state.spaces.find((sp) => sp.appIds.includes(appId))
+    // An app that shares this login is here already: no need to go to where the login's own app lives.
+    const here = M.activeSpace(this.state)
+    const login = M.loginOf(this.state, appId)
+    const usesLogin = (id: string | undefined) => !!id && !!this.state.apps[id] && M.loginOf(this.state, id) === login
+    const shares = (sp: Space) => sp.appIds.some(usesLogin)
+    // The login's own app may be gone: then where an app that still uses it lives.
+    const home = space ?? (shares(here) || this.state.favoriteIds.some(usesLogin) ? here : this.state.spaces.find((sp) => (this.state.apps[appId] ? sp.appIds.includes(appId) : shares(sp))))
     const base = home && home.id !== this.state.activeSpaceId ? M.selectSpace(this.state, home.id) : this.state
-    const { state, id } = M.addTab(base, { appId, url: normal })
+    // Closing it goes back to the app you were in, when it is that one's login.
+    const current = M.currentView(this.state)
+    const { state, id } = M.addTab(base, { appId, opener: usesLogin(current) ? current : undefined, url: normal })
     this.setState(state)
     this.ensureView(id)
   }
@@ -790,7 +839,7 @@ export class Orbit {
       const hold = !app.isPackaged && !!process.env.ORBIT_FLOAT_HOLD
       this.floatTimer = setInterval(() => {
         if (this.disposed || this.win.isDestroyed()) return clearInterval(this.floatTimer)
-        if (hold) return
+        if (hold || this.dragging) return
         const p = screen.getCursorScreenPoint()
         const c = this.win.getContentBounds()
         const b = floatView.getBounds()
@@ -885,7 +934,7 @@ export class Orbit {
         action: 'allow',
         outlivesOpener: true,
         createWindow: (options) => {
-          const { state, id } = M.addTab(this.state, { appId, url, spaceId, select })
+          const { state, id } = M.addTab(this.state, { appId, opener: viewId, url, spaceId, select })
           const given = (options as { webContents?: WebContents }).webContents
           const v = this.createPageView(id, appId, given)
           if (!given) void v.webContents.loadURL(url)
@@ -906,13 +955,8 @@ export class Orbit {
       if (this.state.tabs[viewId]) this.setState(M.closeTab(this.state, viewId))
       else this.scheduleRuntime()
     })
-    wc.on('focus', () => {
-      if (this.focusedView !== viewId) {
-        this.focusedView = viewId
-        for (const hook of this.selectHooks) hook(view)
-        this.scheduleRuntime()
-      }
-    })
+    wc.on('focus', () => this.paneFocused(viewId))
+    this.watchPointer(viewId, wc)
     wc.on('render-process-gone', () => update({ loading: false }))
   }
 
@@ -932,7 +976,7 @@ export class Orbit {
     this.scheduleRuntime()
   }
 
-  private lastOnScreen: string | undefined
+  private lastOnScreen: string[] = []
   private onScreen: string[] = []
   /** Pages whose video Orbit put in Picture-in-Picture. */
   private readonly pipViews = new Set<string>()
@@ -962,9 +1006,7 @@ export class Orbit {
 
   /** Put the right views in the window. */
   show(): void {
-    const current = M.currentView(this.state)
-    const split = this.state.splitView[this.state.activeSpaceId]
-    const visible = this.home || this.launching ? [] : [current, split && split !== current ? split : undefined].filter((x): x is string => !!x)
+    const visible = this.home || this.launching ? [] : Split.currentPanes(this.state).map((p) => p.view).filter((v) => !isBlank(v))
     this.autoPip(visible)
     for (const [id, view] of this.views) if (!visible.includes(id)) this.win.contentView.removeChildView(view)
     for (const id of visible) {
@@ -983,8 +1025,9 @@ export class Orbit {
     if (this.win.isFocused()) for (const id of visible) this.notified.delete(id)
     const now = Date.now()
     // The views leaving the screen were seen until now (sleep counts from when you last looked).
-    for (const id of this.views.keys()) if (visible.includes(id) || id === this.lastOnScreen) this.seenAt.set(id, now)
-    this.lastOnScreen = visible[0]
+    for (const id of this.views.keys()) if (visible.includes(id) || this.lastOnScreen.includes(id)) this.seenAt.set(id, now)
+    this.lastOnScreen = visible
+    if (this.hovered && !(visible.length > 1 && visible.includes(this.hovered))) this.hovered = undefined
     for (const hook of this.selectHooks) hook(active)
     if (this.overlay.kind === 'none' && active && this.win.isFocused()) active.webContents.focus()
     this.scheduleRuntime()
@@ -1044,18 +1087,20 @@ export class Orbit {
 
   layout(): void {
     const r = this.contentRect()
-    const current = M.currentView(this.state)
-    const split = this.state.splitView[this.state.activeSpaceId]
-    const a = current ? this.views.get(current) : undefined
-    const b = split && split !== current ? this.views.get(split) : undefined
+    const own = Split.currentPanes(this.state)
+    const panes = this.preview?.panes ?? own
+    // Several panes each have a bar on top, drawn by the window's own page (so are the dividers and the empty panes).
+    const bar = panes.length > 1 ? PANE_BAR : 0
+    const spans = paneSpans(r.width, panes)
     const place = (rect: Rect) => (this.intro === undefined ? rect : growing(rect, r, this.intro))
-    if (a && b) {
-      const half = Math.floor((r.width - PAD) / 2)
-      a.setBounds(place({ ...r, width: half }))
-      b.setBounds(place({ ...r, x: r.x + half + PAD, width: r.width - half - PAD }))
-    } else if (a) {
-      a.setBounds(place(r))
-    }
+    panes.forEach((p, i) => {
+      const view = this.views.get(p.view)
+      if (!view) return
+      view.setVisible(true)
+      view.setBounds(place({ x: r.x + spans[i].x, y: r.y + bar, width: spans[i].width, height: Math.max(1, r.height - bar) }))
+    })
+    // Dragged out of its Split View: the others have closed up, and it is out of sight until you let go.
+    for (const p of own) if (!panes.some((q) => q.view === p.view)) this.views.get(p.view)?.setVisible(false)
     const all = this.pageArea()
     const wide = this.panelWidth(all.width)
     this.sidePanel()?.setBounds({ x: all.x + all.width - wide, y: all.y, width: wide, height: all.height })
@@ -1086,7 +1131,6 @@ export class Orbit {
   /** The view that back, reload and the URL field act on: the focused pane in Split View. */
   activeViewId(): string | undefined {
     if (this.home || this.launching) return undefined
-    if (this.focusedView && this.isVisible(this.focusedView) && this.views.has(this.focusedView)) return this.focusedView
     return M.currentView(this.state)
   }
 
@@ -1107,7 +1151,7 @@ export class Orbit {
 
   private preparePartition(appId: string): void {
     const partition = M.partitionOf(appId)
-    const session = preparePartition(partition, () => (this.win.isDestroyed() ? undefined : this.win), () => this.state.apps[appId]?.name ?? 'アプリ')
+    const session = preparePartition(partition, () => (this.win.isDestroyed() ? undefined : this.win), () => M.loginApp(this.state, appId)?.name ?? 'アプリ')
     if (this.preparedPartitions.has(partition)) return
     this.preparedPartitions.add(partition)
     for (const hook of this.partitionHooks) hook(session, appId)
@@ -1174,11 +1218,11 @@ export class Orbit {
   }
 
   /** Add a temp tab for a URL in an app's login. */
-  openTab(appId: string, url: string, select = true, opts: { extensionPage?: boolean; spaceId?: string } = {}): string | undefined {
+  openTab(appId: string, url: string, select = true, opts: { extensionPage?: boolean; spaceId?: string; opener?: string } = {}): string | undefined {
     // `extensionPage`: checked by the extensions feature to be a page of an extension installed in this app.
     if (!M.isWebUrl(url) && !(opts.extensionPage && extensionOf(url))) return undefined
     if (select) this.leaveHome()
-    const { state, id } = M.addTab(this.state, { appId, url, select, spaceId: opts.spaceId })
+    const { state, id } = M.addTab(this.state, { appId, opener: opts.opener, url, select, spaceId: opts.spaceId })
     this.setState(state)
     this.ensureView(id)
     return id
@@ -1189,7 +1233,9 @@ export class Orbit {
   openOverlay(mode: OverlayMode, focus = true): void {
     this.setFloating(false)
     if (this.overlay.kind === 'peek' && mode.kind !== 'peek') this.closePeek()
+    const pane = this.overlayPane()
     this.overlay = mode
+    if (pane && pane !== this.overlayPane()) this.setState(Split.closePane(this.state, pane))
     this.release(this.overlayView.webContents)
     this.broadcast(CH.overlay, mode)
     this.win.contentView.addChildView(this.overlayView)
@@ -1198,10 +1244,18 @@ export class Orbit {
     if (focus) this.overlayView.webContents.focus()
   }
 
+  /** The empty pane the command bar is choosing for. */
+  private overlayPane(): string | undefined {
+    return this.overlay.kind === 'command' ? this.overlay.pane : undefined
+  }
+
   closeOverlay(): void {
     if (this.overlay.kind === 'none') return
     if (this.overlay.kind === 'peek') this.closePeek()
+    const pane = this.overlayPane()
     this.overlay = { kind: 'none' }
+    // Nothing chosen: the empty pane goes too. (Once filled, it is an empty pane no more.)
+    if (pane) this.setState(Split.closePane(this.state, pane))
     this.broadcast(CH.overlay, this.overlay)
     this.win.contentView.removeChildView(this.overlayView)
     this.currentWebContents()?.focus()
@@ -1223,6 +1277,10 @@ export class Orbit {
       home: this.home,
       launching: this.launching,
       floating: this.floating,
+      hovered: this.hovered,
+      naming: this.naming,
+      preview: this.preview,
+      panelSpace: this.win.isDestroyed() ? 0 : this.pageArea().width - this.contentRect().width,
       windowWidth: this.win.isDestroyed() ? 0 : this.win.getContentSize()[0],
       defaultBrowser: isDefaultBrowser(),
       site: this.siteInfo(),
@@ -1242,6 +1300,13 @@ export class Orbit {
     this.scheduleRuntime()
   }
 
+  /** Send the runtime info at once: what is drawn from it has to move together with the pages. */
+  private sendRuntime(): void {
+    clearTimeout(this.runtimeTimer)
+    this.runtimeTimer = undefined
+    this.broadcast(CH.runtime, this.runtime())
+  }
+
   private scheduleRuntime(): void {
     if (this.runtimeTimer) return
     this.runtimeTimer = setTimeout(() => {
@@ -1256,7 +1321,7 @@ export class Orbit {
     let n = 0
     for (const id of this.info.keys()) {
       const appId = M.appIdOfView(this.state, id)
-      const app = appId ? this.state.apps[appId] : undefined
+      const app = this.state.apps[id] ?? (appId ? M.loginApp(this.state, appId) : undefined)
       if (app && !app.muted) n += this.unreadOf(id)
     }
     return n
@@ -1312,6 +1377,11 @@ export class Orbit {
     ipcMain.handle(CH.suggest, (e, query: string) => {
       if (!this.isOwnUi(e.sender)) return []
       const current = this.activeViewId()
+      const pane = this.overlayPane()
+      if (pane) {
+        const beside = this.loginForNewTab()
+        return suggestForPane(this.state, Object.fromEntries(this.info), this.history.all(beside), query, pane)
+      }
       // Every app's history (the current app's comes first): a page is found wherever you visited it.
       // Picked from the URL field it opens in the tab being edited, like typing its URL there.
       const appId = current ? M.appIdOfView(this.state, current) : undefined
@@ -1468,14 +1538,64 @@ export class Orbit {
         this.closeOverlay()
         this.setState(M.updateSpace(s, cmd.spaceId, { name: cmd.name, icon: cmd.icon, color: cmd.color }))
         break
-      case 'move':
-        this.setState(this.move(s, cmd.list, cmd.id, cmd.index))
+      case 'favoriteAt': {
+        const next = M.setFavorite(s, cmd.appId, true)
+        this.setState({ ...next, favoriteIds: M.moveInList(next.favoriteIds, cmd.appId, cmd.index) })
         break
+      }
+      case 'place':
+        this.setState(Split.place(s, cmd.item, { list: cmd.list, before: cmd.before, unpin: cmd.unpin }))
+        break
+      case 'join':
+        if (!this.home) this.setState(Split.joinViews(s, cmd.view, cmd.target, cmd.index))
+        break
+      case 'addPane':
+        this.addPane(cmd.after)
+        break
+      case 'closePane':
+        if (isBlank(cmd.view)) this.closeOverlay()
+        else if (s.tabs[cmd.view]) this.run({ type: 'closeTab', tabId: cmd.view })
+        else this.setState(Split.closePane(s, cmd.view))
+        break
+      case 'resizePanes':
+        // Dragging a divider: only the page bounds move, so skip re-showing the views.
+        this.setState(Split.resizePanes(s, cmd.group, cmd.widths), false)
+        this.layout()
+        break
+      case 'addFolder': {
+        const { state, id } = Split.addFolder(s)
+        this.setState(state)
+        this.nameFolder(id)
+        break
+      }
+      case 'updateFolder':
+        if (typeof cmd.name === 'string' && this.naming === cmd.id) this.naming = undefined
+        this.setState(Split.updateFolder(s, cmd.id, cmd))
+        break
+      case 'hover':
+        this.setHovered(cmd.view)
+        break
+      case 'drag': {
+        this.dragging = cmd.on
+        const known = (v: string) => !!s.apps[v] || !!s.tabs[v]
+        const ok = cmd.on && !this.home && cmd.preview && cmd.preview.panes.every((p) => known(p.view) && Number.isFinite(p.w) && p.w > 0)
+        const next = ok ? cmd.preview : undefined
+        if (!next && !this.preview) break
+        this.preview = next
+        this.layout()
+        this.sendRuntime()
+        break
+      }
       case 'setFavorite':
         this.setState(M.setFavorite(s, cmd.appId, cmd.favorite))
         break
       case 'pick': {
         const p = cmd.suggestion
+        const pane = this.overlayPane()
+        if (pane) {
+          this.fillPane(pane, p)
+          break
+        }
         this.closeOverlay()
         if (p.kind === 'app' || p.kind === 'tab') this.goToView(p.target)
         else this.navigate(p.target)
@@ -1550,16 +1670,56 @@ export class Orbit {
 
   /** Commands handled by optional features (peek, split, extensions). */
   extraCommands: (cmd: Command) => void = (cmd) => {
-    if (cmd.type === 'toggleSplit') {
-      this.leaveHome()
-      this.setState(M.toggleSplit(this.state, this.previousView.get(this.state.activeSpaceId)))
-    } else if (cmd.type === 'peekToTab' && this.peek) {
+    if (cmd.type === 'peekToTab' && this.peek) {
       // Like Biscuit, the page reloads as a tab; what was typed in the peek is not carried over.
       const url = this.peek.view.webContents.getURL()
       const appId = this.peek.appId
       this.closeOverlay()
       this.openTab(appId, url)
     }
+  }
+
+  /** An empty pane beside a page, with the command bar over it to choose what goes there. */
+  private addPane(after?: string): void {
+    if (this.home || this.launching) return
+    this.closeOverlay()
+    const { state, id } = Split.addPane(this.state, after)
+    if (!id) return
+    this.setState(state)
+    this.openOverlay({ kind: 'command', editUrl: false, pane: id })
+  }
+
+  /** Chosen in the command bar over an empty pane: a page to show there, or another Split View to go to instead. */
+  private fillPane(pane: string, p: Suggestion): void {
+    if (p.kind === 'group') {
+      const group = groupsOf(M.activeSpace(this.state)).find((g) => g.id === p.target)
+      this.closeOverlay()
+      if (group) this.setState(M.selectView(this.state, group.focus))
+      return
+    }
+    let next = this.state
+    let view = p.target
+    if (p.kind !== 'app' && p.kind !== 'tab') {
+      const url = M.normalizeUrl(p.target)
+      // It opens with the login of the page beside it.
+      const appId = this.loginForNewTab()
+      if (!M.isWebUrl(url) || !appId) return
+      const added = M.addTab(next, { appId, url, select: false })
+      next = added.state
+      view = added.id
+    }
+    next = Split.fillPane(next, pane, view)
+    if (!groupOf(M.activeSpace(next), view)) return
+    this.setState(next)
+    this.closeOverlay()
+  }
+
+  /** Name a folder right in the sidebar (a new one, or from its menu). */
+  private nameFolder(id: string): void {
+    this.naming = id
+    this.sendRuntime()
+    const ui = this.floating && this.floatView ? this.floatView.webContents : this.win.webContents
+    ui.focus()
   }
 
   /** Switch to a view, changing space if it lives in another one. */
@@ -1626,54 +1786,47 @@ export class Orbit {
     this.go(this.currentWebContents(), url)
   }
 
-  private move(s: State, list: 'favorites' | 'pinned' | 'tabs', id: string, index: number): State {
-    const space = M.activeSpace(s)
-    if (list === 'favorites') {
-      const withFav = M.setFavorite(s, id, true)
-      return { ...withFav, favoriteIds: M.moveInList(withFav.favoriteIds, id, index) }
-    }
-    if (list === 'pinned') {
-      const unfav = s.favoriteIds.includes(id) ? M.setFavorite(s, id, false, space.id) : s
-      const sp = M.activeSpace(unfav)
-      const appIds = sp.appIds.includes(id) ? sp.appIds : [...sp.appIds, id]
-      return { ...unfav, spaces: unfav.spaces.map((x) => (x.id === sp.id ? { ...x, appIds: M.moveInList(appIds, id, index) } : x)) }
-    }
-    return { ...s, spaces: s.spaces.map((x) => (x.id === space.id ? { ...x, tabIds: M.moveInList(x.tabIds, id, index) } : x)) }
-  }
-
   // ---------- menus ----------
 
-  private sidebarMenu(target: 'app' | 'tab' | 'space', id: string): void {
+  private sidebarMenu(target: 'app' | 'tab' | 'space' | 'folder', id: string): void {
     const s = this.state
     const items: MenuItemConstructorOptions[] = []
-    if (target === 'app' && s.apps[id]) {
+    // Beside the page you are in.
+    const beside: MenuItemConstructorOptions = {
+      label: 'Split View で開く',
+      enabled: !this.home && Split.joinViews(s, id, M.currentView(s) ?? '', Split.currentPanes(s).length) !== s && !this.isVisible(id),
+      click: () => this.run({ type: 'join', view: id, target: M.currentView(this.state) ?? '', index: Split.currentPanes(this.state).length }),
+    }
+    if (target === 'folder') {
+      if (!foldersOf(M.activeSpace(s)).some((f) => f.id === id)) return
+      items.push(
+        { label: '名前を変える', click: () => this.nameFolder(id) },
+        { label: 'フォルダを解除', click: () => this.setState(Split.dissolveFolder(this.state, id)) },
+      )
+    } else if (target === 'app' && s.apps[id]) {
       const app = s.apps[id]
       const fav = s.favoriteIds.includes(id)
       items.push(
         { label: 'ホームに戻る', click: () => this.loadHome(id) },
         { label: 'アプリを編集…', click: () => this.openOverlay({ kind: 'editApp', appId: id }) },
         { label: fav ? 'お気に入りから外す' : 'お気に入りにする', click: () => this.run({ type: 'setFavorite', appId: id, favorite: !fav }) },
+        beside,
         { label: '通知をミュート', type: 'checkbox', checked: !!app.muted, click: () => this.setState(M.updateApp(this.state, id, { muted: !app.muted })) },
         { label: 'URL をコピー', click: () => clipboard.writeText(this.info.get(id)?.url ?? app.url) },
         ...this.sendMenu(this.info.get(id)?.url ?? app.url, this.info.get(id)?.title ?? app.name, id),
         { type: 'separator' },
         {
           label: 'アプリを削除',
-          click: () => {
-            const closing = Object.values(this.state.tabs).filter((t) => t.appId === id).map((t) => t.id)
-            this.setState(M.removeApp(this.state, id))
-            for (const v of [id, ...closing]) this.destroyView(v)
-            this.forgetApp(id)
-          },
+          click: () => this.replaceState(M.removeApp(this.state, id)),
         },
       )
     } else if (target === 'tab' && s.tabs[id]) {
       const tab = s.tabs[id]
       items.push(
-        { label: M.internalPage(tab.url) ? 'Orbit の設定' : `${s.apps[tab.appId]?.name ?? ''} のログインで開いています`, enabled: false },
+        { label: M.internalPage(tab.url) ? 'Orbit の設定' : `${M.loginApp(s, tab.appId)?.name ?? ''} のログインで開いています`, enabled: false },
         { label: 'URL をコピー', click: () => clipboard.writeText(this.info.get(id)?.url ?? tab.url) },
         ...this.sendMenu(this.info.get(id)?.url ?? tab.url, this.info.get(id)?.title ?? tab.title, tab.appId || undefined),
-        { label: 'Split View で開く', click: () => this.setState({ ...this.state, splitView: { ...this.state.splitView, [this.state.activeSpaceId]: id } }) },
+        beside,
         { type: 'separator' },
         { label: 'タブを閉じる', click: () => this.run({ type: 'closeTab', tabId: id }) },
       )
@@ -1688,13 +1841,7 @@ export class Orbit {
         {
           label: 'スペースを削除',
           enabled: s.spaces.length > 1,
-          click: () => {
-            const before = new Set(this.views.keys())
-            const appsBefore = Object.keys(this.state.apps)
-            this.setState(M.removeSpace(this.state, id))
-            for (const v of before) if (!M.appIdOfView(this.state, v)) this.destroyView(v)
-            for (const a of appsBefore) if (!this.state.apps[a]) this.forgetApp(a)
-          },
+          click: () => this.replaceState(M.removeSpace(this.state, id)),
         },
       )
     }
@@ -1744,7 +1891,7 @@ export class Orbit {
         defaultId: 1,
         cancelId: 1,
         message: `${host} のデータを消しますか？`,
-        detail: `${this.state.apps[appId]?.name ?? 'このアプリ'} で保存された ${host} の Cookie とサイトデータを消します。このサイトからはログアウトします。`,
+        detail: `${M.loginApp(this.state, appId)?.name ?? 'このアプリ'} で保存された ${host} の Cookie とサイトデータを消します。このサイトからはログアウトします。`,
       })
       .then(async ({ response }) => {
         if (response !== 0 || wc.isDestroyed()) return
@@ -1772,7 +1919,7 @@ export class Orbit {
     const appId = M.appIdOfView(this.state, viewId)
     if (params.linkURL) {
       items.push(
-        { label: '新しいタブで開く', click: () => appId && this.openTab(appId, params.linkURL) },
+        { label: '新しいタブで開く', click: () => appId && this.openTab(appId, params.linkURL, true, { opener: viewId }) },
         { label: 'Peek で開く（Shift+クリック）', click: () => appId && this.openPeek(params.linkURL, appId) },
         { label: 'リンクをコピー', click: () => clipboard.writeText(params.linkURL) },
         { type: 'separator' },

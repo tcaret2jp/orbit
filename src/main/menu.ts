@@ -49,8 +49,8 @@ export function buildMenu(orbit: Orbit): void {
           accelerator: 'CmdOrCtrl+W',
           click: () => {
             const id = orbit.activeViewId()
-            // Apps stay; only temporary tabs close, like pinned tabs in Arc.
-            if (id && orbit.state.tabs[id]) run({ type: 'closeTab', tabId: id })
+            // Apps stay; only temporary tabs close, like pinned tabs in Arc. An app in a Split View leaves it.
+            if (id) run({ type: 'closePane', view: id })
           },
         },
         ...(isMac ? [] : [{ type: 'separator' as const }, { label: '設定…', accelerator: 'Ctrl+,', click: () => run({ type: 'openSettings' }) }, { role: 'quit' as const, label: '終了' }]),
@@ -76,7 +76,7 @@ export function buildMenu(orbit: Orbit): void {
         ...(isMac ? [{ label: 'コマンドバー', accelerator: 'Ctrl+T', visible: false, acceleratorWorksWhenHidden: true, click: openCommand }] : []),
         { type: 'separator' },
         { label: 'サイドバーを表示／隠す', accelerator: 'CmdOrCtrl+S', click: () => run({ type: 'toggleSidebar' }) },
-        { label: 'Split View', accelerator: 'CmdOrCtrl+Shift+=', click: () => run({ type: 'toggleSplit' }) },
+        { label: '横に画面を足す（Split View）', accelerator: 'CmdOrCtrl+Shift+=', click: () => run({ type: 'addPane' }) },
         { type: 'separator' },
         { label: '戻る', accelerator: 'CmdOrCtrl+[', click: () => run({ type: 'back' }) },
         { label: '進む', accelerator: 'CmdOrCtrl+]', click: () => run({ type: 'forward' }) },

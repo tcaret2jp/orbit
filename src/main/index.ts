@@ -197,7 +197,12 @@ function selfTest(o: Orbit): void {
   const what = app.isPackaged ? undefined : process.env.ORBIT_SELFTEST
   if (!what) return
   setTimeout(() => {
-    if (what === 'split') o.run({ type: 'toggleSplit' })
+    if (what === 'split') {
+      // The first apps side by side.
+      const [first, ...rest] = Object.keys(o.state.apps).slice(0, 3)
+      if (first) o.run({ type: 'selectView', viewId: first })
+      rest.forEach((view, i) => o.run({ type: 'join', view, target: first, index: i + 1 }))
+    }
     if (what === 'newtab') {
       // Click the first target=_blank link in the current view, as a user would.
       void o.currentWebContents()?.executeJavaScript(`document.querySelector('a[target=_blank]')?.click()`, true)

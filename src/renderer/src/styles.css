@@ -12,6 +12,8 @@
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; overflow: hidden; user-select: none; }
+body { --accent: color-mix(in srgb, var(--space, #c9cdf7) 30%, #5d66e8); }
+body.dark { --accent: color-mix(in srgb, var(--space) 18%, #a3aaff); }
 body.index { transition: background-color 0.25s; }
 body.overlay { background: transparent; }
 button { font: inherit; color: inherit; }
@@ -91,10 +93,11 @@ button.ext-action .badge { position: absolute; right: 0; bottom: 1px; max-width:
 body.dark .pin-box { border-color: rgba(255, 255, 255, 0.28); }
 body.dark .pin-box[data-over] { border-color: rgba(255, 255, 255, 0.7); background: rgba(255, 255, 255, 0.14); }
 
-.scroll { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 1px; margin: 0 -2px; padding: 0 2px; }
+.scroll { position: relative; flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 1px; margin: 0 -10px; padding: 0 10px; }
 .scroll::-webkit-scrollbar { width: 0; }
 .space-name { display: flex; align-items: center; gap: 8px; padding: 8px 4px 2px 8px; min-height: 30px; color: var(--ink-soft); font-size: 13px; font-weight: 500; }
-.space-name button.icon { opacity: 0; margin-left: auto; }
+.space-name button.icon { opacity: 0; margin-left: -4px; }
+.space-name button.icon:focus-visible { opacity: 1; }
 .space-name:hover button.icon { opacity: 1; }
 .space-icon { width: 22px; height: 22px; flex: none; display: inline-flex; align-items: center; justify-content: center; border-radius: 5px; font-size: 14px; }
 .space-title:hover .space-icon { background: var(--hover); }
@@ -102,7 +105,7 @@ body.dark .pin-box[data-over] { border-color: rgba(255, 255, 255, 0.7); backgrou
 .row { display: flex; align-items: center; gap: 12px; padding: 0 10px; height: 38px; border-radius: 10px; font-size: 14.5px; font-weight: 500; white-space: nowrap; border: none; background: none; text-align: left; width: 100%; }
 .row:hover { background: var(--hover); }
 .row.on { background: var(--glass-strong); box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08); }
-.row.split, .tile.split { background: rgba(255, 255, 255, 0.6); }
+.tile.split { background: rgba(255, 255, 255, 0.6); }
 .row.hint { color: var(--ink-soft); }
 .label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row .close { opacity: 0; width: 26px; height: 26px; margin-right: -4px; border-radius: 7px; flex: none; display: inline-flex; align-items: center; justify-content: center; }
@@ -113,9 +116,81 @@ body.dark .pin-box[data-over] { border-color: rgba(255, 255, 255, 0.7); backgrou
 .away-slash { color: var(--ink-soft); font-weight: 400; }
 .away-dot { position: absolute; bottom: 6px; left: 50%; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: var(--ink-soft); }
 .row:hover .close, .row.on .close { opacity: 1; }
-[data-over] { box-shadow: inset 0 2px 0 rgba(31, 42, 48, 0.5); }
 .divider { height: 1px; background: rgba(31, 42, 48, 0.12); margin: 6px 8px; flex: none; }
-.divider[data-over] { background: rgba(31, 42, 48, 0.5); }
+
+/* ---------- Split View in the sidebar: one row, a miniature of the panes ---------- */
+.group-row { position: relative; flex: none; height: 42px; border-radius: 12px; display: flex; gap: 3px; padding: 3px; transition: background-color 0.18s; }
+.group-row.on { background: rgba(255, 255, 255, 0.42); }
+.group-row:not(.on):hover { background: var(--hover); }
+.seg { position: relative; min-width: 34px; flex-basis: 0; border-radius: 9px; display: flex; align-items: center; gap: 8px; padding: 0 8px; font-size: 13.5px; font-weight: 500; white-space: nowrap; transition: background-color 0.18s, box-shadow 0.18s; }
+.seg .label { display: none; }
+.group-row.two .seg .label { display: block; }
+.group-row.on .seg { background: rgba(255, 255, 255, 0.4); }
+/* Resting: only hairlines between the icons, so the set reads as one thing that is not on screen. */
+.group-row:not(.on) .seg + .seg::before { content: ''; position: absolute; left: -2px; top: 10px; bottom: 10px; width: 1px; background: rgba(31, 42, 48, 0.16); }
+.group-row.on .seg.linked { background: rgba(255, 255, 255, 0.85); }
+.group-row.on .seg.focus { background: #fff; box-shadow: 0 0 0 2px var(--accent); }
+.seg.blank { color: var(--ink-soft); }
+.seg .badge { position: absolute; top: 3px; right: 3px; }
+.group-row.two .seg .badge { position: static; }
+.seg button.close { position: absolute; right: 3px; top: 50%; margin-top: -10px; width: 20px; height: 20px; background: #fff; color: #1f2a30; box-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.15); opacity: 0; }
+.seg button.close:hover:not(:disabled) { background: #ececf4; color: #1f2a30; }
+.seg:hover button.close, .seg button.close:focus-visible { opacity: 1; }
+body.dark .group-row.on, body.dark .group-row.on .seg { background: rgba(255, 255, 255, 0.12); }
+body.dark .group-row.on .seg.linked, body.dark .group-row.on .seg.focus { background: rgba(255, 255, 255, 0.28); }
+body.dark .group-row:not(.on) .seg + .seg::before { background: rgba(255, 255, 255, 0.24); }
+.tile.linked { background: var(--glass-strong); }
+/* The whole Split View is moved by the dots in the margin beside it. */
+.handle { position: absolute; left: -10px; top: 0; bottom: 0; width: 11px; display: flex; align-items: center; justify-content: center; color: var(--ink-soft); opacity: 0; transition: opacity 0.15s; cursor: grab; }
+.group-row:hover .handle { opacity: 1; }
+
+/* ---------- folders: a two-tone icon and a step in, after Arc; an open one's name stays on top while its contents scroll ---------- */
+.folder-items { flex: none; display: flex; flex-direction: column; gap: 1px; padding-left: 20px; }
+.folder-icon { flex: none; margin: 0 -2px 0 -4px; stroke: var(--accent); }
+.folder-icon .back { fill: color-mix(in srgb, var(--accent) 38%, #fff); }
+.folder-icon .front { fill: var(--accent); }
+.row.folder { flex: none; font-weight: 600; }
+.row.folder.open { position: sticky; top: 0; z-index: 2; background: var(--space); }
+.row.folder.open:hover { background: color-mix(in srgb, #fff 24%, var(--space)); }
+body.dark .row.folder.open:hover { background: color-mix(in srgb, #fff 12%, var(--space)); }
+.folder input { flex: 1; min-width: 0; font: inherit; color: #1d1d22; border: 0; outline: 0; margin: 0 -6px; padding: 3px 6px; border-radius: 6px; background: #fff; box-shadow: 0 0 0 2px var(--accent); user-select: text; }
+
+/* ---------- dragging ---------- */
+body.dragging, body.dragging * { cursor: grabbing !important; }
+.lifted { opacity: 0.35; }
+.row.onto { box-shadow: inset 0 0 0 2px var(--accent); }
+.slot-line { position: absolute; left: 14px; right: 14px; height: 3px; margin-top: -1.5px; border-radius: 2px; background: var(--accent); pointer-events: none; z-index: 3; }
+.slot-line.inside { left: 34px; }
+.insert { position: absolute; top: 5px; bottom: 5px; width: 3px; margin-left: -1.5px; border-radius: 2px; background: var(--accent); pointer-events: none; z-index: 2; }
+.tile.line-before::before, .tile.line-after::before { content: ''; position: absolute; top: 6px; bottom: 6px; width: 3px; border-radius: 2px; background: var(--accent); }
+.tile.line-before::before { left: -6.5px; }
+.tile.line-after::before { right: -6.5px; }
+.ghost { position: fixed; z-index: 50; left: 0; top: 0; pointer-events: none; height: 38px; max-width: 220px; padding: 0 14px 0 10px; border-radius: 10px; background: #fff; color: #1f2a30; box-shadow: 0 10px 28px rgba(20, 20, 60, 0.28); display: flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 500; }
+.ghost .folder-icon { margin: 0; }
+
+/* ---------- the panes: what is drawn around the pages of a Split View (the pages themselves are views above this) ---------- */
+.panes { position: relative; flex: 1; min-width: 0; }
+.pane { position: absolute; top: 0; bottom: 0; border-radius: 9px; background: rgba(255, 255, 255, 0.72); box-shadow: 0 0 0 0 transparent; transition: box-shadow 0.16s; }
+.pane.linked { box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--accent) 38%, transparent); }
+.pane.focus { box-shadow: 0 0 0 2.5px var(--accent); }
+.pane.blank { background: rgba(255, 255, 255, 0.34); }
+.pane.gap { border: 2px dashed var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); display: flex; align-items: center; justify-content: center; }
+.pane.lifted { opacity: 1; box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--accent) 60%, transparent); }
+body.dark .pane { background: rgba(255, 255, 255, 0.2); }
+body.dark .pane.blank { background: rgba(255, 255, 255, 0.1); }
+/* 36px: PANE_BAR in layout.ts, where the pages start. */
+.pane-bar { height: 36px; padding: 0 5px; display: grid; grid-template-columns: 1fr minmax(0, auto) 1fr; align-items: center; container-type: inline-size; }
+.pane-bar button.icon { width: 27px; height: 27px; flex: none; }
+.pane-start, .pane-end { display: flex; min-width: 0; }
+.pane-end { justify-content: flex-end; }
+.pane-host { padding: 0 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; color: var(--ink-soft); }
+.pane.focus .pane-host { color: var(--ink); }
+@container (max-width: 210px) { .pane-bar .pane-start { display: none; } }
+@container (max-width: 130px) { .pane-bar .pane-add { display: none; } }
+.grip { position: absolute; top: 0; bottom: 0; width: 10px; display: flex; align-items: center; justify-content: center; cursor: col-resize; touch-action: none; z-index: 3; }
+.grip::after { content: ''; width: 4px; height: 36px; border-radius: 2px; background: rgba(31, 42, 48, 0.2); transition: height 0.18s, background-color 0.18s; }
+.grip:hover::after, .grip.on::after { height: 72px; background: var(--accent); }
+body.dark .grip::after { background: rgba(255, 255, 255, 0.3); }
 
 .favicon { flex: none; border-radius: 3px; object-fit: contain; }
 .favicon.letter { display: inline-flex; align-items: center; justify-content: center; background: rgba(31, 42, 48, 0.16); font-weight: 600; }
@@ -181,6 +256,11 @@ body.dark .pin-box[data-over] { border-color: rgba(255, 255, 255, 0.7); backgrou
 .site-foot .more:hover, .site-foot .more.open { background: #f4f5f6; }
 /* The command bar sits in the middle of the window; the slot keeps its top still while results change. */
 .backdrop.palette { align-items: center; padding-top: 0; }
+.backdrop.palette.in-pane { background: transparent; display: block; }
+.in-pane .palette-slot { position: absolute; top: 24vh; }
+.in-pane .command { width: 100%; }
+.result-set { display: flex; gap: 6px; padding: 5px; margin-left: -5px; border-radius: 8px; background: #fff; box-shadow: 0 0 0 1px rgba(31, 42, 48, 0.1); }
+.result .result-set .favicon { padding: 0; margin: 0; background: transparent; color: #24242b; }
 .palette-slot { height: min(460px, 86vh); display: flex; align-items: flex-start; justify-content: center; }
 .palette-slot .panel { animation: pop 0.18s cubic-bezier(0.2, 0.9, 0.3, 1.2); }
 .panel.dialog { animation: pop 0.2s cubic-bezier(0.2, 0.9, 0.3, 1.15); }
@@ -423,6 +503,7 @@ body.dark {
   --glass: rgba(255, 255, 255, 0.14);
   --glass-strong: rgba(255, 255, 255, 0.26);
   --hover: rgba(255, 255, 255, 0.12);
+  color: var(--ink);
 }
 body.dark .urlbar:hover, body.dark .tile:hover { background: rgba(255, 255, 255, 0.2); }
 body.dark .divider { background: rgba(255, 255, 255, 0.18); }

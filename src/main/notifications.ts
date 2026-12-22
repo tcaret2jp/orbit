@@ -1,7 +1,7 @@
 // Notifications from web pages: show them as OS notifications unless muted, and count them as unread.
 import { Notification, ipcMain } from 'electron'
 import { CH } from '../shared/ipc'
-import { appIdOfView } from '../shared/model'
+import { appIdOfView, loginApp } from '../shared/model'
 import type { Orbit } from './orbit'
 
 interface WebNotice {
@@ -40,7 +40,8 @@ export function setupNotifications(orbit: Orbit): void {
 
     const state = orbit.state
     const appId = appIdOfView(state, viewId)
-    const app = appId ? state.apps[appId] : undefined
+    // An app that shares another's login still goes by its own name and mute.
+    const app = state.apps[viewId] ?? (appId ? loginApp(state, appId) : undefined)
     if (!app) return
     const looking = orbit.win.isFocused() && orbit.isVisible(viewId)
     if (!looking) orbit.bumpUnread(viewId)

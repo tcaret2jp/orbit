@@ -1,5 +1,6 @@
 // Pure functions that change State. The main process owns State and calls these.
-import type { AppDef, Settings, Space, State, TempTab } from './types'
+import type { AppDef, Row, Settings, Space, State, TempTab } from './types'
+import { groupOf, isBlank, neighbour, readItems, tidy, withoutBlanks } from './layout'
 
 /** Pastel space colours, offered first in the space dialog and used in turn for new spaces. Any #rrggbb is allowed. */
 export const SPACE_COLORS = ['#FBD3E0', '#FDE2C8', '#FBF0C4', '#D8F0CF', '#CDEFE9', '#CFE3F8', '#DCD6F7', '#EBD5F2', '#F6D6CF', '#E4EBD0', '#D7E6EA', '#E8E1D6']
@@ -24,7 +25,7 @@ export function newId(prefix: string): string {
 }
 
 export function defaultState(): State {
-  const space: Space = { id: 'space-default', name: 'Default', icon: '👋', color: SPACE_COLORS[0], appIds: [], tabIds: [] }
+  const space: Space = { id: 'space-default', name: 'Default', icon: '👋', color: SPACE_COLORS[0], appIds: [], tabIds: [], layout: [], tabLayout: [] }
   return {
     version: 1,
     apps: {},
@@ -33,17 +34,16 @@ export function defaultState(): State {
     favoriteIds: [],
     activeSpaceId: space.id,
     activeView: {},
-    splitView: {},
     settings: { badgeStyle: 'dot', muteAll: false, sidebarWidth: 240, sidebarHidden: false, autoUpdate: true, pinnedExtensions: [], autoPip: true },
   }
 }
 
-/** The same apps and spaces with every temp tab (and Split View) gone: what a new window starts with. */
+/** The same apps and spaces with every temp tab gone: what a new window starts with. Each space's Split Views and
+ *  folders come back as they were, open view included; the ones made of temp tabs go with their tabs. */
 export function withoutTabs(state: State): State {
-  const gone = (id: string | undefined) => !!id && !!state.tabs[id]
-  const activeView = Object.fromEntries(Object.entries(state.activeView).filter(([, id]) => !gone(id)))
-  // Split View is part of how the last window was arranged, so it does not come back either.
-  return { ...state, tabs: {}, spaces: state.spaces.map((s) => ({ ...s, tabIds: [] })), activeView, splitView: {} }
+  const full = withoutBlanks(state)
+  const activeView = Object.fromEntries(Object.entries(full.activeView).filter(([, id]) => !!id && !state.tabs[id]))
+  return tidy({ ...full, tabs: {}, spaces: full.spaces.map((s) => ({ ...s, tabIds: [], tabLayout: [] })), activeView })
 }
 
 /** The night sky of the Orbit screen: also the window's colour until you leave it, so nothing pastel flashes first. */
@@ -102,7 +102,7 @@ export function normalize(raw: unknown): State {
   const tabs: Record<string, TempTab> = {}
   if (isObject(s.tabs)) {
     for (const [id, t] of Object.entries(s.tabs)) {
-      if (isObject(t) && ((typeof t.appId === 'string' && apps[t.appId]) || (typeof t.url === 'string' && internalPage(t.url)))) {
+      if (isObject(t) && ((typeof t.appId === 'string' && loginIn(apps, t.appId)) || (typeof t.url === 'string' && internalPage(t.url)))) {
         tabs[id] = t as unknown as TempTab
       }
     }
@@ -114,6 +114,8 @@ export function normalize(raw: unknown): State {
     color: isColor(sp.color) ? sp.color : SPACE_COLORS[i % SPACE_COLORS.length],
     appIds: ids(sp.appIds).filter((id) => apps[id]),
     tabIds: ids(sp.tabIds).filter((id) => tabs[id]),
+    layout: readItems(sp.layout),
+    tabLayout: readItems(sp.tabLayout, false) as Row[],
   }))
   const activeSpaceId = fixed.some((sp) => sp.id === s.activeSpaceId) ? s.activeSpaceId! : fixed[0].id
   return dropStaleRefs({
@@ -124,7 +126,6 @@ export function normalize(raw: unknown): State {
     favoriteIds: ids(s.favoriteIds).filter((id) => apps[id]),
     activeSpaceId,
     activeView: isObject(s.activeView) ? (s.activeView as State['activeView']) : {},
-    splitView: isObject(s.splitView) ? (s.splitView as State['splitView']) : {},
     // Saved settings go through the same checks as changes from the UI.
     settings: patchSettings(base.settings, isObject(s.settings) ? s.settings : {}),
   })
@@ -134,10 +135,25 @@ export function activeSpace(state: State): Space {
   return state.spaces.find((s) => s.id === state.activeSpaceId) ?? state.spaces[0]
 }
 
-/** The app whose login a view uses: the app itself, or the app a temp tab came from. */
+/** Whose login a view uses: the app itself, or the app a temp tab came from (also once that tab has become an app).
+ *  That app may be gone while an app that shares its login is still here: see loginApp. */
 export function appIdOfView(state: State, viewId: string): string | undefined {
-  if (state.apps[viewId]) return viewId
+  if (state.apps[viewId]) return loginOf(state, viewId)
   return state.tabs[viewId]?.appId || undefined
+}
+
+/** The login an app uses: its own, unless it began as a tab of another app. */
+export function loginOf(state: State, appId: string): string {
+  return state.apps[appId]?.login ?? appId
+}
+
+function loginIn(apps: State['apps'], login: string): AppDef | undefined {
+  return apps[login] ?? Object.values(apps).find((a) => a.login === login)
+}
+
+/** The app a login goes by: its own app, or once that is deleted, one that still uses it. */
+export function loginApp(state: State, login: string): AppDef | undefined {
+  return loginIn(state.apps, login)
 }
 
 /** Orbit's own pages. chrome://settings and chrome://extensions lead here too, as Electron has no such pages. */
@@ -192,13 +208,17 @@ export function viewsInSpace(state: State, space: Space): string[] {
   return [...state.favoriteIds, ...space.appIds.filter((id) => !state.favoriteIds.includes(id)), ...space.tabIds]
 }
 
+/** Whether a space can show a view: one of its own, or an empty pane in one of its Split Views. */
+function canShow(state: State, space: Space, viewId: string): boolean {
+  return isBlank(viewId) ? !!groupOf(space, viewId) : viewsInSpace(state, space).includes(viewId)
+}
+
 /** The view to show for a space; falls back to the first view if the saved one is gone. */
 export function currentView(state: State, spaceId = state.activeSpaceId): string | undefined {
   const space = state.spaces.find((s) => s.id === spaceId)
   if (!space) return undefined
-  const views = viewsInSpace(state, space)
   const saved = state.activeView[spaceId]
-  return saved && views.includes(saved) ? saved : views[0]
+  return saved && canShow(state, space, saved) ? saved : viewsInSpace(state, space)[0]
 }
 
 export function normalizeUrl(input: string): string {
@@ -230,7 +250,7 @@ export function addApp(state: State, opts: { name: string; url: string; spaceId?
     spaces: opts.favorite ? state.spaces : state.spaces.map((s) => (s.id === spaceId ? { ...s, appIds: [...s.appIds, id] } : s)),
     activeView: { ...state.activeView, [spaceId]: id },
   }
-  return { state: next, id }
+  return { state: tidy(next), id }
 }
 
 export function updateApp(state: State, id: string, patch: Partial<Omit<AppDef, 'id'>>): State {
@@ -244,7 +264,8 @@ export function removeApp(state: State, id: string): State {
   if (!state.apps[id]) return state
   const apps = { ...state.apps }
   delete apps[id]
-  const tabs = Object.fromEntries(Object.entries(state.tabs).filter(([, t]) => t.appId !== id))
+  // Its tabs close with it, unless another app still uses the same login.
+  const tabs = Object.fromEntries(Object.entries(state.tabs).filter(([, t]) => !t.appId || loginIn(apps, t.appId)))
   return dropStaleRefs({
     ...state,
     apps,
@@ -255,13 +276,19 @@ export function removeApp(state: State, id: string): State {
 }
 
 /** Forget selections that point at deleted spaces, apps or tabs. */
-export function dropStaleRefs(state: State): State {
-  const ok = (spaceId: string, viewId: string | undefined) => {
+export function dropStaleRefs(raw: State): State {
+  // A pane that is gone hands over to the one beside it, so the rest of its Split View stays on screen.
+  const activeView = { ...raw.activeView }
+  const state = tidy(raw)
+  for (const [spaceId, viewId] of Object.entries(activeView)) {
     const space = state.spaces.find((s) => s.id === spaceId)
-    return !!space && !!viewId && viewsInSpace(state, space).includes(viewId)
+    if (space && viewId && canShow(state, space, viewId)) continue
+    const before = raw.spaces.find((s) => s.id === spaceId)
+    const next = before && viewId ? groupOf(before, viewId)?.panes.find((p) => space && canShow(state, space, p.view))?.view : undefined
+    if (next) activeView[spaceId] = next
+    else delete activeView[spaceId]
   }
-  const clean = (m: Record<string, string | undefined>) => Object.fromEntries(Object.entries(m).filter(([k, v]) => ok(k, v)))
-  return { ...state, activeView: clean(state.activeView), splitView: clean(state.splitView) }
+  return tidy({ ...state, activeView })
 }
 
 /** The space a view belongs to: where the app is pinned or the tab lives. Favorites belong to every space. */
@@ -272,20 +299,20 @@ export function spaceOfView(state: State, viewId: string): string | undefined {
 export function setFavorite(state: State, id: string, favorite: boolean, spaceId = state.activeSpaceId): State {
   if (!state.apps[id]) return state
   if (favorite) {
-    return {
+    return tidy({
       ...state,
       favoriteIds: state.favoriteIds.includes(id) ? state.favoriteIds : [...state.favoriteIds, id],
       spaces: state.spaces.map((s) => ({ ...s, appIds: s.appIds.filter((x) => x !== id) })),
-    }
+    })
   }
-  return {
+  return dropStaleRefs({
     ...state,
     favoriteIds: state.favoriteIds.filter((x) => x !== id),
     spaces: state.spaces.map((s) => (s.id === spaceId && !s.appIds.includes(id) ? { ...s, appIds: [...s.appIds, id] } : s)),
-  }
+  })
 }
 
-/** Move an item inside a list (favorites, pinned apps or tabs). */
+/** Move an item inside a list (the favorites). */
 export function moveInList(list: string[], id: string, toIndex: number): string[] {
   const from = list.indexOf(id)
   if (from < 0) return list
@@ -295,18 +322,20 @@ export function moveInList(list: string[], id: string, toIndex: number): string[
 }
 
 /** Add a temp tab at the top of the space where it was opened. */
-export function addTab(state: State, opts: { appId: string; url: string; spaceId?: string; select?: boolean }): { state: State; id: string } {
+export function addTab(state: State, opts: { appId: string; opener?: string; url: string; spaceId?: string; select?: boolean }): { state: State; id: string } {
   const id = newId('tab')
   const spaceId = opts.spaceId ?? state.activeSpaceId
-  const tab: TempTab = { id, appId: opts.appId, url: opts.url }
+  const tab: TempTab = { id, appId: loginOf(state, opts.appId), url: opts.url }
+  const opener = opts.opener && state.apps[opts.opener] ? opts.opener : opts.appId
+  if (opener !== tab.appId) tab.opener = opener
   return {
     id,
-    state: {
+    state: tidy({
       ...state,
       tabs: { ...state.tabs, [id]: tab },
       spaces: state.spaces.map((s) => (s.id === spaceId ? { ...s, tabIds: [id, ...s.tabIds] } : s)),
       activeView: opts.select === false ? state.activeView : { ...state.activeView, [spaceId]: id },
-    },
+    }),
   }
 }
 
@@ -322,27 +351,29 @@ export function closeTab(state: State, id: string): State {
   const tabs = { ...state.tabs }
   delete tabs[id]
   const activeView = { ...state.activeView }
-  const splitView = { ...state.splitView }
   const spaces = state.spaces.map((s) => {
     const i = s.tabIds.indexOf(id)
     if (i < 0) return s
     const tabIds = s.tabIds.filter((x) => x !== id)
-    if (activeView[s.id] === id) {
+    const group = groupOf(s, id)
+    if (activeView[s.id] === id && group) {
+      // In a Split View the pane beside it takes over.
+      activeView[s.id] = neighbour(group, id)
+    } else if (activeView[s.id] === id) {
       // Like Arc: the tab below, else the one above, else the app the tab came from.
-      const opener = state.tabs[id].appId
+      const opener = state.tabs[id].opener ?? state.tabs[id].appId
       const openerHere = state.favoriteIds.includes(opener) || s.appIds.includes(opener)
       activeView[s.id] = tabIds[i] ?? tabIds[i - 1] ?? (openerHere ? opener : undefined)
     }
-    if (splitView[s.id] === id) delete splitView[s.id]
     return { ...s, tabIds }
   })
-  return { ...state, tabs, spaces, activeView, splitView }
+  return tidy({ ...state, tabs, spaces, activeView })
 }
 
 export function addSpace(state: State, opts: { name: string; icon?: string; color?: string }): { state: State; id: string } {
   const id = newId('space')
   const color = isColor(opts.color) ? opts.color : SPACE_COLORS[state.spaces.length % SPACE_COLORS.length]
-  const space: Space = { id, name: opts.name.trim() || 'Space', icon: opts.icon?.trim() || '●', color, appIds: [], tabIds: [] }
+  const space: Space = { id, name: opts.name.trim() || 'Space', icon: opts.icon?.trim() || '●', color, appIds: [], tabIds: [], layout: [], tabLayout: [] }
   return { id, state: { ...state, spaces: [...state.spaces, space], activeSpaceId: id } }
 }
 
@@ -368,38 +399,11 @@ export function removeSpace(state: State, id: string): State {
   return dropStaleRefs(next)
 }
 
+/** Show a view. One that is in a Split View brings all its panes, and is the one you are in. */
 export function selectView(state: State, viewId: string): State {
   const space = activeSpace(state)
-  if (!viewsInSpace(state, space).includes(viewId)) return state
-  const split = state.splitView[space.id]
-  // Picking the view that is in the other pane swaps the panes instead of showing it twice.
-  if (split === viewId) {
-    const current = currentView(state)
-    return {
-      ...state,
-      activeView: { ...state.activeView, [space.id]: viewId },
-      splitView: { ...state.splitView, [space.id]: current },
-    }
-  }
-  return { ...state, activeView: { ...state.activeView, [space.id]: viewId } }
-}
-
-/**
- * Turn Split View on or off for the current space.
- * The second pane shows `preferred` (the view you were on before) or the next view in the sidebar.
- */
-export function toggleSplit(state: State, preferred?: string): State {
-  const space = activeSpace(state)
-  const splitView = { ...state.splitView }
-  if (splitView[space.id]) {
-    delete splitView[space.id]
-    return { ...state, splitView }
-  }
-  const current = currentView(state)
-  const views = viewsInSpace(state, space).filter((v) => v !== current)
-  const other = preferred && views.includes(preferred) ? preferred : views[0]
-  if (!other) return state
-  return { ...state, splitView: { ...splitView, [space.id]: other } }
+  if (!canShow(state, space, viewId)) return state
+  return tidy({ ...state, activeView: { ...state.activeView, [space.id]: viewId } })
 }
 
 export function selectSpace(state: State, spaceId: string): State {

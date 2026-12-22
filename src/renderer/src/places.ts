@@ -1,6 +1,6 @@
 // The places a URL can open in: an Orbit app (each app is its own login) or another browser.
 import type { OpenTarget } from '../../shared/types'
-import { activeSpace, appIdOfView, currentView, viewsInSpace } from '../../shared/model'
+import { activeSpace, appIdOfView, currentView, loginApp, loginOf, viewsInSpace } from '../../shared/model'
 import type { Snapshot } from './store'
 
 /** One place the "where to open" step offers. */
@@ -21,13 +21,13 @@ export function orbitPlaces(snap: Snapshot): Place[] {
     .map((v) => appIdOfView(state, v))
     .filter((a): a is string => !!a)
   const own = focused ? appIdOfView(state, focused) : undefined
-  const order = [...new Set([...(own ? [own] : []), ...here, ...Object.keys(state.apps)])]
+  const order = [...new Set([...(own ? [own] : []), ...here, ...Object.keys(state.apps).map((a) => loginOf(state, a))])]
   return order.map((id, i) => ({
     key: `app:${id}`,
     group: 'orbit' as const,
-    title: `${state.apps[id].name} のログインで開く`,
+    title: `${loginApp(state, id)?.name ?? ''} のログインで開く`,
     subtitle: i === 0 && own === id ? '今のアプリ・新しいタブ' : '新しいタブ',
-    favicon: runtime.views[id]?.favicon ?? state.apps[id].favicon,
+    favicon: runtime.views[id]?.favicon ?? loginApp(state, id)?.favicon,
     target: { kind: 'app' as const, appId: id },
   }))
 }
