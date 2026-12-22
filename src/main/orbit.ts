@@ -1701,8 +1701,8 @@ export class Orbit {
     let view = p.target
     if (p.kind !== 'app' && p.kind !== 'tab') {
       const url = M.normalizeUrl(p.target)
-      // It opens with the login of the page beside it.
-      const appId = this.loginForNewTab()
+      // It opens with the login of the page beside it; a site searched with Tab may bring that of its own app.
+      const appId = p.kind === 'search' && p.appId && M.loginApp(this.state, p.appId) ? p.appId : this.loginForNewTab()
       if (!M.isWebUrl(url) || !appId) return
       const added = M.addTab(next, { appId, url, select: false })
       next = added.state

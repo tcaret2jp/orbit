@@ -1,12 +1,13 @@
 // The overlay above the pages: command bar, add/edit dialogs and the Peek frame.
 import { render } from 'preact'
-import { useEffect, useRef, useState } from 'preact/hooks'
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks'
 import type { Command } from '../../shared/ipc'
 import type { BrowserTarget, OpenTarget, OverlayMode, State, Suggestion } from '../../shared/types'
 import { activeSpace, appIdOfView, currentView, internalPage, isColor, isWebUrl, normalizeUrl, SPACE_COLORS, sidebarWidthFor, viewsInSpace } from '../../shared/model'
 import { PANE_GAP } from '../../shared/layout'
 import { currentPanes } from '../../shared/split'
 import { completionFor, looksLikeUrl, searchUrl, SEARCH_ENGINES } from '../../shared/logic'
+import { loginOfSuggestion, siteFor, siteLogin, siteSearchTarget, siteSearchUrl, type SearchSite } from '../../shared/sitesearch'
 import { Favicon, Icon, LockIcon } from './Icon'
 import { ActionButton, useActions } from './Extensions'
 import { devicePlaces, orbitPlaces, type Place } from './places'
@@ -139,6 +140,7 @@ function ResultIcon({ it }: { it: Suggestion }) {
  * URLs and searches go on to a second step that asks where to open them, like Switchbar.
  * With `editUrl` (clicking the URL) it changes the current tab's URL instead.
  * With `pane` it sits over that empty pane, and what you choose opens there.
+ * Tab on a site that can be searched goes into that site's search, whose results open without asking where.
  */
 function CommandBar({ snap, editUrl, pane }: { snap: Snapshot; editUrl: boolean; pane?: string }) {
   const { state, runtime } = snap
@@ -154,6 +156,12 @@ function CommandBar({ snap, editUrl, pane }: { snap: Snapshot; editUrl: boolean;
   const [completion, setCompletion] = useState<string>()
   /** The last edit deleted text: do not complete it back straight away. */
   const deleting = useRef(false)
+  /** Searching this site only (Tab), with this login if one was picked; Backspace brings back the text it came from. */
+  const [scope, setScope] = useState<{ site: SearchSite; from: string; login?: string }>()
+  /** Counts the questions asked: an answer that comes after Tab is not for the site's search field. */
+  const asked = useRef(0)
+  /** The suggestions from before have folded away: a beat after Tab, so the change of colour is seen. */
+  const [folded, setFolded] = useState(false)
   const input = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -166,13 +174,20 @@ function CommandBar({ snap, editUrl, pane }: { snap: Snapshot; editUrl: boolean;
     if (editUrl) input.current?.select()
   }, [pending])
   useEffect(() => {
+    if (!scope) return
+    const t = setTimeout(() => setFolded(true), 230)
+    return () => clearTimeout(t)
+  }, [scope])
+  useEffect(() => {
+    if (scope) return
     let alive = true
+    const mine = ++asked.current
     // When editing the URL and nothing was typed yet, don't search for the whole URL.
     const q = editUrl && query === currentUrl ? '' : query
     void orbit()
       .suggest(q)
       .then((r) => {
-        if (!alive) return
+        if (!alive || mine !== asked.current) return
         setItems(r)
         setItemsFor(query)
         setSel(0)
@@ -181,15 +196,16 @@ function CommandBar({ snap, editUrl, pane }: { snap: Snapshot; editUrl: boolean;
     return () => {
       alive = false
     }
-  }, [query])
+  }, [query, scope])
 
   // Show the completion: what was typed, then the rest selected, so typing on replaces it.
-  useEffect(() => {
+  // Before the next key can arrive: a fast typist's letter would otherwise land after the completion.
+  useLayoutEffect(() => {
     const el = input.current
     if (!el || !completion || document.activeElement !== el) return
     el.value = completion
     el.setSelectionRange(query.length, completion.length)
-  }, [completion])
+  }, [completion, query])
 
   /** Take the completion as typed (→, End, Tab). */
   const accept = () => {
@@ -199,6 +215,34 @@ function CommandBar({ snap, editUrl, pane }: { snap: Snapshot; editUrl: boolean;
     setQuery(completion)
     setCompletion(undefined)
     return true
+  }
+
+  // What Tab would search now. In the URL field, not until something is typed.
+  const picked = itemsFor === query ? items[sel] : undefined
+  const site = scope || (editUrl && query === currentUrl) ? undefined : siteFor(query, picked, sel > 0)
+
+  const enterSite = (to: SearchSite) => {
+    asked.current++
+    // A page from history was only visited with that login: it counts when you moved to it.
+    setScope({ site: to, from: query, login: picked?.kind === 'history' && sel === 0 ? undefined : loginOfSuggestion(state, to, picked) })
+    setFolded(false)
+    setCompletion(undefined)
+    setQuery('')
+    input.current?.focus()
+  }
+  const leaveSite = () => {
+    if (!scope) return
+    deleting.current = true
+    setQuery(scope.from)
+    setScope(undefined)
+  }
+  const searchSite = () => {
+    if (!scope) return
+    const url = siteSearchUrl(scope.site, query)
+    // Into the empty pane, with the site's own login if there is one, else that of the page beside it.
+    if (pane) send({ type: 'pick', suggestion: { kind: 'search', target: url, title: query, subtitle: '', appId: siteLogin(state, scope.site, current, scope.login) } })
+    else if (editUrl) send({ type: 'navigate', url })
+    else send({ type: 'openIn', url, target: siteSearchTarget(state, scope.site, current, scope.login) })
   }
 
   /** A URL or a search: Orbit's own pages open straight away, anything else asks where. */
@@ -215,6 +259,7 @@ function CommandBar({ snap, editUrl, pane }: { snap: Snapshot; editUrl: boolean;
   }
 
   const submit = () => {
+    if (scope) return searchSite()
     const pick = itemsFor === query ? items[sel] : undefined
     const typed = query.trim()
     // A completion shown on the first row opens that row, as Arc does.
@@ -248,13 +293,17 @@ function CommandBar({ snap, editUrl, pane }: { snap: Snapshot; editUrl: boolean;
         {pending ? (
           <WhereStep snap={snap} pending={pending} onBack={() => setPending(undefined)} />
         ) : (
-          <div class="panel command">
+          <div
+            class={`panel command ${scope ? 'scoped' : ''} ${scope && folded ? 'glow' : ''}`}
+            style={scope ? { '--accent': scope.site.color, '--on-accent': scope.site.on } : undefined}
+          >
             <div class="command-input">
-              <span class="command-lead">{items[sel] && itemsFor === query && items[sel].kind !== 'group' ? <ResultIcon it={items[sel]} /> : <Icon name="search" />}</span>
+              <span class="command-lead">{!scope && items[sel] && itemsFor === query && items[sel].kind !== 'group' ? <ResultIcon it={items[sel]} /> : <Icon name="search" />}</span>
+              {scope && <span class="site-pill">{scope.site.name}</span>}
               <input
                 ref={input}
                 value={completion ?? query}
-                placeholder={pane ? '検索または URL を入力' : editUrl ? 'URL を入力（このタブで開きます）' : 'アプリ・タブ・履歴・操作を探す、URL や検索語を入力'}
+                placeholder={scope ? '検索…' : pane ? '検索または URL を入力' : editUrl ? 'URL を入力（このタブで開きます）' : 'アプリ・タブ・履歴・操作を探す、URL や検索語を入力'}
                 spellcheck={false}
                 onInput={(e) => {
                   const t = (e as InputEvent).inputType ?? ''
@@ -264,6 +313,16 @@ function CommandBar({ snap, editUrl, pane }: { snap: Snapshot; editUrl: boolean;
                 }}
                 onKeyDown={(e) => {
                   if (e.isComposing) return
+                  if (scope) {
+                    if (e.key === 'Enter') {
+                      e.preventDefault()
+                      searchSite()
+                    } else if (e.key === 'Backspace' && !query) {
+                      e.preventDefault()
+                      leaveSite()
+                    } else if (e.key === 'Tab') e.preventDefault()
+                    return
+                  }
                   if (e.key === 'ArrowDown') {
                     e.preventDefault()
                     setSel((s) => Math.min(s + 1, items.length - 1))
@@ -272,7 +331,8 @@ function CommandBar({ snap, editUrl, pane }: { snap: Snapshot; editUrl: boolean;
                     setSel((s) => Math.max(s - 1, 0))
                   } else if (e.key === 'Tab') {
                     e.preventDefault()
-                    accept()
+                    if (site && !e.shiftKey) enterSite(site)
+                    else accept()
                   } else if ((e.key === 'ArrowRight' || e.key === 'End') && !e.shiftKey) {
                     // The caret moves to the end on its own; the completion becomes what was typed.
                     accept()
@@ -282,9 +342,23 @@ function CommandBar({ snap, editUrl, pane }: { snap: Snapshot; editUrl: boolean;
                   }
                 }}
               />
+              {site && (
+                <button class="site-hint" tabIndex={-1} onMouseDown={(e) => e.preventDefault()} onClick={() => enterSite(site)}>
+                  {site.name} で検索
+                  <kbd>Tab</kbd>
+                </button>
+              )}
             </div>
-            {items.length > 0 && (
-              <div class="results" ref={list}>
+            {scope && query.trim() && (
+              <div class="results">
+                <div class="result on" onClick={searchSite}>
+                  <Icon name="search" />
+                  <span class="label">{query}</span>
+                </div>
+              </div>
+            )}
+            {items.length > 0 && !(scope && query.trim()) && (
+              <div class={`results ${scope ? 'old' : ''} ${scope && folded ? 'folded' : ''}`} ref={list}>
                 {/* Only a pointer that moves picks a row: one resting where the bar opens must not take Enter from the first. */}
                 {items.map((it, i) => (
                   <div key={it.kind + it.target} class={`result ${i === sel ? 'on' : ''}`} onMouseMove={(e) => (e.movementX || e.movementY) && setSel(i)} onClick={() => choose(it)}>

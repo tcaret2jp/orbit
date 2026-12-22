@@ -297,6 +297,27 @@ body.dark .grip::after { background: rgba(255, 255, 255, 0.3); }
 .result small.kind { padding: 2px 8px; border-radius: 999px; background: rgba(0, 0, 0, 0.05); color: #8a8a95; }
 .result.on small { color: rgba(255, 255, 255, 0.85); }
 .result.on small.kind { background: rgba(255, 255, 255, 0.2); }
+/* Searching one site (Tab): the bar takes the site's colour, the old results fold away and it glows once. */
+.site-hint { flex: none; display: flex; align-items: center; gap: 9px; border: none; background: none; padding: 0; font-size: 13px; color: #8a8a95; animation: site-hint-in 0.16s ease-out; }
+.site-hint kbd { font: inherit; font-size: 12px; font-weight: 600; color: #55555f; padding: 4px 8px; border-radius: 6px; background: rgba(0, 0, 0, 0.06); }
+.site-hint:hover, .site-hint:hover kbd { color: #1d1d22; }
+@keyframes site-hint-in { from { opacity: 0; transform: translateX(6px); } }
+.site-pill { flex: none; height: 28px; padding: 0 12px; border-radius: 14px; display: flex; align-items: center; font-size: 14px; font-weight: 600; background: var(--accent); color: var(--on-accent); box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 45%, transparent); animation: site-pill-in 0.2s cubic-bezier(0.2, 0.9, 0.3, 1.3); }
+@keyframes site-pill-in { from { opacity: 0; transform: scale(0.8); } }
+.command.scoped { position: relative; }
+.command.scoped .command-input { padding-bottom: 8px; }
+.command.scoped .results { border-top-color: transparent; }
+.command.scoped .result.on, .command.scoped .result.on svg { color: var(--on-accent); }
+.command.scoped .results.old { pointer-events: none; }
+.command.scoped .results.folded { max-height: 0; padding-top: 0; border-top-width: 0; overflow: hidden; transition: max-height 0.16s ease-out, padding-top 0.16s ease-out; }
+.palette-slot .command.glow { animation: pop 0.18s cubic-bezier(0.2, 0.9, 0.3, 1.2), site-bump 0.32s ease-out; }
+.command.glow::after { content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; opacity: 0; background: color-mix(in srgb, var(--accent) 16%, transparent); box-shadow: 0 0 0 1px var(--accent), 0 0 26px var(--accent), 0 24px 90px 10px var(--accent); animation: site-glow 1.3s ease-out; }
+@keyframes site-glow { 12% { opacity: 0.75; } }
+@keyframes site-bump { 35% { transform: scale(1.012); } }
+@media (prefers-reduced-motion: reduce) {
+  .site-hint, .site-pill, .palette-slot .command.glow, .command.glow::after { animation: none; }
+  .command.scoped .results.folded { transition: none; }
+}
 .action-glyph { width: 16px; flex: none; text-align: center; font-size: 14px; line-height: 1; }
 .command-lead .action-glyph { font-size: 17px; width: 20px; }
 
