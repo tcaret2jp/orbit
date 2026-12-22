@@ -17,6 +17,7 @@ export default defineConfig({
         input: {
           sidebar: resolve('src/preload/sidebar.ts'),
           web: resolve('src/preload/web.ts'),
+          extension: resolve('src/preload/extension.ts'),
         },
       },
     },

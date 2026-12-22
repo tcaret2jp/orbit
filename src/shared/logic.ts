@@ -22,7 +22,8 @@ export function searchUrl(engineId: string, phrase: string): string | undefined 
  */
 export type OpenAction = 'tab' | 'popup' | 'external' | 'deny'
 
-export function decideOpen(url: string, disposition: string): OpenAction {
+/** `extensionPage`: the link is from an extension's page to one of an installed extension, which it may open. */
+export function decideOpen(url: string, disposition: string, extensionPage = false): OpenAction {
   let protocol: string
   try {
     protocol = new URL(url).protocol
@@ -30,7 +31,7 @@ export function decideOpen(url: string, disposition: string): OpenAction {
     return 'deny'
   }
   if (protocol === 'mailto:' || protocol === 'tel:' || protocol === 'zoommtg:' || protocol === 'slack:') return 'external'
-  if (protocol !== 'http:' && protocol !== 'https:' && url !== 'about:blank') return 'deny'
+  if (protocol !== 'http:' && protocol !== 'https:' && url !== 'about:blank' && !(extensionPage && protocol === 'chrome-extension:')) return 'deny'
   if (disposition === 'new-window') return 'popup'
   return 'tab'
 }

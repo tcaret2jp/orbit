@@ -11,6 +11,7 @@
     "preview": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run",
+    "test:ext": "node --experimental-websocket tests/e2e/extensions.mjs",
     "build:mac": "electron-vite build && electron-builder --mac --arm64 --publish never && bash scripts/check-mac-sign.sh",
     "release:mac": "bash scripts/release-mac.sh"
   },

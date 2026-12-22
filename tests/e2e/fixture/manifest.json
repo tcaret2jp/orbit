@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "name": "Orbit Fixture",
+  "version": "1.0.0",
+  "description": "Exercises the Chrome APIs Orbit has to provide",
+  "background": { "service_worker": "background.js" },
+  "action": { "default_title": "Fixture", "default_popup": "popup.html" },
+  "options_page": "options.html",
+  "side_panel": { "default_path": "panel.html" },
+  "content_scripts": [{ "matches": ["http://*/*"], "js": ["content.js"], "run_at": "document_start" }],
+  "permissions": ["tabs", "storage", "contextMenus", "sidePanel", "identity", "offscreen", "scripting", "downloads", "alarms", "notifications", "cookies", "webNavigation", "commands", "tabGroups", "bookmarks", "history", "sessions", "management", "idle", "nativeMessaging", "clipboardRead", "search", "power", "tts", "topSites", "browsingData", "declarativeNetRequest"],
+  "host_permissions": ["<all_urls>"],
+  "commands": { "do-it": { "suggested_key": { "default": "Ctrl+Shift+Y", "mac": "Command+Shift+Y" }, "description": "Do it" } }
+}

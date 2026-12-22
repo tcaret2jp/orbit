@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "Orbit Limited",
+  "version": "1.0.0",
+  "description": "Has only activeTab: what it may see and do depends on you pressing its button",
+  "background": { "service_worker": "background.js" },
+  "action": { "default_title": "Limited" },
+  "permissions": ["activeTab", "scripting", "contextMenus", "downloads"],
+  "optional_permissions": ["bookmarks"],
+  "optional_host_permissions": ["http://127.0.0.1/*"]
+}

@@ -163,9 +163,10 @@ if (!app.requestSingleInstanceLock()) {
     // Gone to another app (or "Hide Orbit") within that moment: leave it so.
     app.on('did-resign-active', () => clearTimeout(bringing))
     app.on('activate', () => {
-      if (BrowserWindow.getAllWindows().length === 0) start()
+      // Its own window, not any: an extension's or a page's small window may still be open.
+      if (!orbit || orbit.win.isDestroyed()) start()
       // Started for a link, the window waited hidden: clicking Orbit in the Dock brings it.
-      else if (orbit && !orbit.win.isDestroyed() && !orbit.win.isVisible()) orbit.win.show()
+      else if (!orbit.win.isVisible()) orbit.win.show()
     })
   })
   app.on('before-quit', () => orbit?.flush())

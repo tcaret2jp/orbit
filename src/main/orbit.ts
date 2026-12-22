@@ -8,6 +8,8 @@ import type { Device, OpenTarget, OverlayMode, Rect, RuntimeState, SiteInfo, Sta
 import * as M from '../shared/model'
 import { commandFor } from '../shared/actions'
 import { decideOpen, isAwayFromHome, shouldGoHome, suggest, unreadFromTitle } from '../shared/logic'
+import { extensionOf } from '../shared/extensions'
+import { opensOwnPage } from './extension-api'
 import { HistoryFile, StateFile } from './files'
 import { canGrant, grantFor, grantedFor, preparePartition, revokeFor } from './permissions'
 import { noteLaunch } from './launchlog'
@@ -378,7 +380,7 @@ export class Orbit {
     for (const id of Object.keys(before.apps)) {
       if (next.apps[id]) continue
       this.destroyView(id)
-      this.history.removeApp(id)
+      this.forgetApp(id)
     }
     for (const id of Object.keys(before.tabs)) if (!next.tabs[id]) this.destroyView(id)
   }
@@ -462,8 +464,29 @@ export class Orbit {
     const url = this.state.apps[viewId]?.url ?? this.state.tabs[viewId]?.url
     const view = this.createPageView(viewId, appId)
     if (this.state.apps[viewId]) this.homeLoading.set(viewId, false)
-    if (url) void view.webContents.loadURL(url)
+    if (url) this.loadFirst(view.webContents, url)
     return view
+  }
+
+  /** A new view's first page waits for the extensions to load: a page that came before them would not have them. */
+  private loadFirst(wc: WebContents, url: string): void {
+    this.waitingFor.set(wc, url)
+    void this.beforeFirstLoad(wc.session).then(() => {
+      const to = this.waitingFor.get(wc)
+      this.waitingFor.delete(wc)
+      if (this.disposed || wc.isDestroyed() || !to) return
+      void wc.loadURL(to).catch(() => {})
+    })
+  }
+
+  /** Views whose first page still waits, and where they go then. */
+  private readonly waitingFor = new Map<WebContents, string>()
+
+  /** Go to a URL. A view still waiting for its first page starts with this one instead. */
+  go(wc: WebContents | undefined, url: string): void {
+    if (!wc) return
+    if (this.waitingFor.has(wc)) this.waitingFor.set(wc, url)
+    else void wc.loadURL(url).catch(() => {})
   }
 
   /** Load an app's registered URL again; where it lands becomes its home. */
@@ -474,7 +497,7 @@ export class Orbit {
     if (!this.views.has(appId)) return void this.ensureView(appId)
     const view = this.views.get(appId)!
     this.homeLoading.set(appId, false)
-    void view.webContents.loadURL(app.url)
+    this.go(view.webContents, app.url)
   }
 
   /** Make a page view. `webContents` is passed when a page opened it (window.open), so the opener link is kept. */
@@ -800,14 +823,16 @@ export class Orbit {
     const navigated = () => {
       const url = wc.getURL()
       update({ url })
-      this.history.add(appId, url, wc.getTitle())
+      // An extension's page is no place to come back to from the history: it opens only from its extension.
+      if (!extensionOf(url)) this.history.add(appId, url, wc.getTitle())
       if (this.state.tabs[viewId]) this.store.set(M.updateTab(this.state, viewId, { url }))
     }
     wc.on('did-navigate', () => {
       this.typed.delete(viewId)
       navigated()
     })
-    wc.on('before-input-event', (_e, input) => {
+    wc.on('before-input-event', (e, input) => {
+      if (this.keyHooks.some((hook) => hook(wc, input))) return e.preventDefault()
       // A character, or a key that edits text (Backspace, Enter…); not shortcuts with ⌘ or Ctrl.
       if (input.type === 'keyDown' && !input.meta && !input.control && (input.key.length === 1 || input.key === 'Backspace' || input.key === 'Delete' || input.key === 'Enter')) this.typed.add(viewId)
     })
@@ -838,8 +863,12 @@ export class Orbit {
         this.setStateQuietly(M.updateTab(this.state, viewId, { favicon }))
       }
     })
-    wc.setWindowOpenHandler(({ url, disposition }) => {
-      const action = decideOpen(url, disposition)
+    wc.on('did-create-window', (win) => {
+      for (const hook of this.popupHooks) hook(win)
+    })
+    wc.setWindowOpenHandler(({ url, disposition, referrer }) => {
+      // An extension's page may open its other pages; a web page may not.
+      const action = decideOpen(url, disposition, opensOwnPage(wc, url, referrer.url))
       if (action === 'external') {
         void shell.openExternal(url)
         return { action: 'deny' }
@@ -942,6 +971,9 @@ export class Orbit {
       const view = this.ensureView(id)
       if (view) this.win.contentView.addChildView(view)
     }
+    const panel = this.sidePanel()
+    for (const p of this.sidePanels.values()) if (p !== panel) this.win.contentView.removeChildView(p)
+    if (panel) this.win.contentView.addChildView(panel)
     if (this.floating && this.floatView) this.win.contentView.addChildView(this.floatView)
     if (this.overlay.kind !== 'none') this.win.contentView.addChildView(this.overlayView)
     if (this.peek) this.win.contentView.addChildView(this.peek.view)
@@ -958,7 +990,51 @@ export class Orbit {
     this.scheduleRuntime()
   }
 
+  // ---------- side panel ----------
+
+  /** An extension's side panel, per app: it shows beside that app's pages and stays with them. */
+  private readonly sidePanels = new Map<string, WebContentsView>()
+
+  setSidePanel(appId: string, view: WebContentsView | undefined): void {
+    const old = this.sidePanels.get(appId)
+    if (old === view) return
+    if (old && !this.win.isDestroyed()) this.win.contentView.removeChildView(old)
+    if (view) {
+      view.setBorderRadius?.(PAGE_RADIUS)
+      this.sidePanels.set(appId, view)
+    } else this.sidePanels.delete(appId)
+    if (!this.disposed && !this.win.isDestroyed()) this.show()
+  }
+
+  hasSidePanel(view: WebContentsView): boolean {
+    return [...this.sidePanels.values()].includes(view)
+  }
+
+  /** The side panel that goes with the page on screen. */
+  private sidePanel(): WebContentsView | undefined {
+    if (this.home || this.launching) return undefined
+    const id = M.currentView(this.state)
+    const appId = id && M.appIdOfView(this.state, id)
+    return appId ? this.sidePanels.get(appId) : undefined
+  }
+
+  /** Where one of Orbit's own UI pages is in the window: positions inside it start there. */
+  viewOffset(wc: WebContents): { x: number; y: number } {
+    if (this.floatView && wc === this.floatView.webContents) return this.floatView.getBounds()
+    return { x: 0, y: 0 }
+  }
+
+  /** The area for pages (without the side panel, when there is one). */
   contentRect(): { x: number; y: number; width: number; height: number } {
+    const r = this.pageArea()
+    return this.sidePanel() ? { ...r, width: r.width - this.panelWidth(r.width) - PAD } : r
+  }
+
+  private panelWidth(area: number): number {
+    return Math.round(Math.min(380, area * 0.45))
+  }
+
+  private pageArea(): { x: number; y: number; width: number; height: number } {
     const [w, h] = this.win.getContentSize()
     const s = this.state.settings
     const left = s.sidebarHidden ? PAD : M.sidebarWidthFor(s.sidebarWidth, w)
@@ -980,6 +1056,9 @@ export class Orbit {
     } else if (a) {
       a.setBounds(place(r))
     }
+    const all = this.pageArea()
+    const wide = this.panelWidth(all.width)
+    this.sidePanel()?.setBounds({ x: all.x + all.width - wide, y: all.y, width: wide, height: all.height })
     const [w, h] = this.win.getContentSize()
     this.overlayView.setBounds({ x: 0, y: 0, width: w, height: h })
     // The sliding sidebar is flush with the left edge; PAGE_RADIUS more on its right for the page's corners it draws
@@ -1017,6 +1096,12 @@ export class Orbit {
   }
 
   private readonly preparedPartitions = new Set<string>()
+  /** What a session's first page waits for (set by the extensions feature). */
+  beforeFirstLoad: (session: Electron.Session) => Promise<void> = async () => {}
+  /** Keys pressed in a page, offered to features (extension shortcuts); true when one took it. */
+  readonly keyHooks: ((wc: WebContents, input: Electron.Input) => boolean)[] = []
+  /** Popup windows a page opened, so features (extensions) can work in them. */
+  readonly popupHooks: ((win: BrowserWindow) => void)[] = []
   /** Called once for each app session, so features (extensions) can set it up. */
   readonly partitionHooks: ((session: Electron.Session, appId: string) => void)[] = []
 
@@ -1026,6 +1111,15 @@ export class Orbit {
     if (this.preparedPartitions.has(partition)) return
     this.preparedPartitions.add(partition)
     for (const hook of this.partitionHooks) hook(session, appId)
+  }
+
+  /** Called when an app is gone; its session is still there until Orbit quits. */
+  readonly forgetHooks: ((appId: string) => void)[] = []
+
+  private forgetApp(appId: string): void {
+    this.history.removeApp(appId)
+    this.preparedPartitions.delete(M.partitionOf(appId))
+    for (const hook of this.forgetHooks) hook(appId)
   }
 
   overlayWebContents(): WebContents {
@@ -1080,10 +1174,11 @@ export class Orbit {
   }
 
   /** Add a temp tab for a URL in an app's login. */
-  openTab(appId: string, url: string, select = true): string | undefined {
-    if (!M.isWebUrl(url)) return undefined
+  openTab(appId: string, url: string, select = true, opts: { extensionPage?: boolean; spaceId?: string } = {}): string | undefined {
+    // `extensionPage`: checked by the extensions feature to be a page of an extension installed in this app.
+    if (!M.isWebUrl(url) && !(opts.extensionPage && extensionOf(url))) return undefined
     if (select) this.leaveHome()
-    const { state, id } = M.addTab(this.state, { appId, url, select })
+    const { state, id } = M.addTab(this.state, { appId, url, select, spaceId: opts.spaceId })
     this.setState(state)
     this.ensureView(id)
     return id
@@ -1518,7 +1613,7 @@ export class Orbit {
       if (!target) return
       this.leaveHome()
       this.setState(M.selectView(this.state, target))
-      void this.ensureView(target)?.webContents.loadURL(url)
+      this.go(this.ensureView(target)?.webContents, url)
       return
     }
     const id = this.activeViewId()
@@ -1528,7 +1623,7 @@ export class Orbit {
       if (login) this.openIn(url, { kind: 'app', appId: login })
       return
     }
-    void this.currentWebContents()?.loadURL(url)
+    this.go(this.currentWebContents(), url)
   }
 
   private move(s: State, list: 'favorites' | 'pinned' | 'tabs', id: string, index: number): State {
@@ -1568,7 +1663,7 @@ export class Orbit {
             const closing = Object.values(this.state.tabs).filter((t) => t.appId === id).map((t) => t.id)
             this.setState(M.removeApp(this.state, id))
             for (const v of [id, ...closing]) this.destroyView(v)
-            this.history.removeApp(id)
+            this.forgetApp(id)
           },
         },
       )
@@ -1598,7 +1693,7 @@ export class Orbit {
             const appsBefore = Object.keys(this.state.apps)
             this.setState(M.removeSpace(this.state, id))
             for (const v of before) if (!M.appIdOfView(this.state, v)) this.destroyView(v)
-            for (const a of appsBefore) if (!this.state.apps[a]) this.history.removeApp(a)
+            for (const a of appsBefore) if (!this.state.apps[a]) this.forgetApp(a)
           },
         },
       )

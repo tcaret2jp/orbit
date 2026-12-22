@@ -20,13 +20,13 @@ Biscuit のように**アプリごとにログインが分かれ**、見た目�
 | Split View | ⌘⇧= で直前のビューと左右に並べる |
 | Peek | Shift+クリックでリンクを重ねて表示、Esc で閉じる、「タブにする」 |
 | 通知・未読 | ページの通知を OS 通知に。未読はドットか数字、アプリ別ミュート・全体ミュート、Dock バッジ |
-| Chrome 拡張機能 | ウェブストアの「Chrome に追加」か、設定タブで URL / ID を入力。ボタンは URL 欄の右 |
+| Chrome 拡張機能 | ウェブストアの「Chrome に追加」か、設定タブで URL / ID を入力。ボタンは URL 欄の右。ポップアップ・別ウィンドウ・サイドパネル・ショートカットも使える |
 | アカウントと同期 | 設定タブで Google ログイン。スペース・アプリ・お気に入り・設定・閲覧履歴がほかのコンピュータの Orbit と同じになる（各アプリのログイン＝Cookie は送らない） |
 | タブを送る | タブ・アプリの右クリック、⌘T・リンクの「どこで開く？」から「ほかのデバイスに送る」。届いた側は一時タブと通知 |
 | アップデート | 起動30秒後と6時間ごとに新しい版を確かめて用意し、「再起動してアップデート」か終了時に入れ替わる（設定タブで手動確認・自動確認のオフ） |
 | その他 | ⌘[ ⌘] 戻る・進む、右クリックでアプリの編集・ミュート・削除。最初のスペースは 👋 Default |
 
-データは `~/Library/Application Support/Orbit/`（`state.json`・`history.json`・`Extensions/`・`auth.bin`＝ログイン・`sync.json`＝最後に同期した内容）。
+データは `~/Library/Application Support/Orbit/`（`state.json`・`history.json`・`Extensions/`・`extensions-seen.json`・`extensions-granted.json`＝後から許可した権限・`auth.bin`＝ログイン・`sync.json`＝最後に同期した内容）。
 
 ### 入れ直したとき
 
@@ -71,6 +71,7 @@ npm install
 npm run dev        # 起動
 npm run typecheck
 npm test
+npm run build && npm run test:ext  # 本物の Orbit で拡張機能を試す（画面が要る。-- --online でウェブストアからも入れる）
 npm run build:mac  # Mac で dmg と zip を作る（ad-hoc 署名。最後に署名が正しいか確かめる）
 ```
 
