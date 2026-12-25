@@ -1253,10 +1253,16 @@ function placeIn(folder: string, name: string): string {
 const worlds = new Map<string, number>()
 const FIRST_WORLD = 2000
 
+/** An extension's world in the document now showing: where its messages go, and when its scripts can run. */
+interface World {
+  deliver: (msg: unknown, wc: WebContents) => Promise<unknown>
+  ready: Promise<void>
+}
+
 /** Scripts put in pages for extensions, and the messages between the two. The page's side is src/preload/web.ts. */
 class Injected {
   /** Per page: the extensions with scripts in the document now showing. */
-  private readonly pages = new WeakMap<WebContents, Map<string, (msg: unknown, wc: WebContents) => Promise<unknown>>>()
+  private readonly pages = new WeakMap<WebContents, Map<string, World>>()
   private readonly maps = new Set<Map<string, unknown>>()
   private readonly waiting = new Map<number, (answered: boolean, value: unknown) => void>()
   private next = 1
@@ -1272,26 +1278,55 @@ class Injected {
       wc.once('destroyed', () => this.maps.delete(map))
       wc.on('did-navigate', () => map.clear())
       wc.ipc.handle('orbit:ext-message', (ev, id: string, msg: unknown) => {
-        const to = map.get(id)
+        const to = map.get(id)?.deliver
         if (!to || ev.senderFrame !== wc.mainFrame) throw new Error('Extension context invalidated.')
         return to(msg, wc)
       })
       wc.ipc.on('orbit:ext-reply', (_ev, id: number, answered: boolean, value: unknown) => this.waiting.get(id)?.(answered, value))
     }
     await allowed()
-    if (!here.has(e.id)) {
-      here.set(e.id, deliver)
-      wc.mainFrame.send('orbit:ext-world', e.id, world)
-      await wc.executeJavaScriptInIsolatedWorld(world, [{ code: `(${chromeInPage})(${JSON.stringify({ id: e.id, url: e.url, manifest: e.manifest })})` }])
+    let mine = here.get(e.id)
+    if (!mine) {
+      mine = { deliver, ready: this.prepare(wc, e, world) }
+      here.set(e.id, mine)
+    }
+    try {
+      await mine.ready
+    } catch (err) {
+      // The next script tries again.
+      if (here.get(e.id) === mine) here.delete(e.id)
+      throw err
     }
     let result: unknown
     for (const code of codes) {
       await allowed()
-      // The map is emptied when another document comes.
-      if (!here.has(e.id)) throw new Error('The page changed.')
+      // The map is emptied when another document comes, and may hold that one's world by now.
+      if (here.get(e.id) !== mine) throw new Error('The page changed.')
       result = await wc.executeJavaScriptInIsolatedWorld(world, [{ code }])
     }
     return result
+  }
+
+  /** Give an extension's world its `chrome`. A script may overtake a message to the page, so wait until the page has answered. */
+  private async prepare(wc: WebContents, e: Extension, world: number): Promise<void> {
+    await new Promise<void>((done, no) => {
+      const end = (error?: string) => {
+        clearTimeout(timer)
+        wc.off('did-navigate', gone)
+        wc.off('destroyed', gone)
+        wc.ipc.off('orbit:ext-world-ready', ready)
+        if (error) no(new Error(error))
+        else done()
+      }
+      const gone = () => end('The page changed.')
+      const ready = (ev: Electron.IpcMainEvent, which: number) => { if (which === world && ev.senderFrame === wc.mainFrame) end() }
+      const timer = setTimeout(() => end('The page did not answer.'), 10_000)
+      wc.once('did-navigate', gone)
+      wc.once('destroyed', gone)
+      wc.ipc.on('orbit:ext-world-ready', ready)
+      wc.mainFrame.send('orbit:ext-world', e.id, world)
+    })
+    await wc.executeJavaScriptInIsolatedWorld(world, [{ code: `(${chromeInPage})(${JSON.stringify({ id: e.id, url: e.url, manifest: e.manifest })})` }])
   }
 
   send(wc: WebContents, extensionId: string, msg: unknown): Promise<unknown> {

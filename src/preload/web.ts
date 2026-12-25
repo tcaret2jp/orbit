@@ -95,11 +95,16 @@ window.addEventListener(
 // Scripts an extension runs in this page through Orbit (see Injected in src/main/extension-api.ts) talk to their
 // extension over this. It is put only in that extension's world, where the page cannot reach it.
 const lines = new Map<string, (msg: unknown, reply: (answered: boolean, value?: unknown) => void) => void>()
+const made = new Set<number>()
 ipcRenderer.on('orbit:ext-world', (_e, id: string, world: number) => {
+  // Asked again when the first answer came too late; a world takes it only once.
+  if (made.has(world)) return ipcRenderer.send('orbit:ext-world-ready', world)
   contextBridge.exposeInIsolatedWorld(world, '__orbitLine', {
     send: (msg: unknown) => ipcRenderer.invoke('orbit:ext-message', id, msg),
     listen: (cb: (msg: unknown, reply: (answered: boolean, value?: unknown) => void) => void) => void lines.set(id, cb),
   })
+  made.add(world)
+  ipcRenderer.send('orbit:ext-world-ready', world)
 })
 ipcRenderer.on('orbit:ext-to-page', (_e, id: string, n: number, msg: unknown) => {
   const reply = (answered: boolean, value?: unknown) => ipcRenderer.send('orbit:ext-reply', n, answered, value)

@@ -3,7 +3,7 @@
 Web アプリをスペースごとに並べて使うデスクトップアプリ（Electron）。
 Biscuit のように**アプリごとにログインが分かれ**、見た目と操作は **Arc ブラウザ**に寄せています。
 
-- 対象：macOS（開発は Linux でも可）
+- 対象：macOS 13 以降（開発は Linux でも可）
 - 見た目の基準：[`mock/arc-mockup.html`](mock/arc-mockup.html)
 
 ## できること

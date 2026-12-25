@@ -10,9 +10,11 @@ import { fileURLToPath } from 'node:url'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = join(here, '../..')
-export const WEB = 'http://127.0.0.1:47811'
-const PORT = 47812
-const INSPECT = 47813
+// Another ORBIT_E2E_PORT lets split and search run beside extensions, whose fixture pages name 47811.
+const BASE = Number(process.env.ORBIT_E2E_PORT ?? 47811)
+export const WEB = `http://127.0.0.1:${BASE}`
+const PORT = BASE + 1
+const INSPECT = BASE + 2
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 /** One DevTools connection: evaluate code in a page, a service worker or the main process. */
@@ -64,7 +66,7 @@ export async function launch({ apps = 2, extensions = [undefined], spaces = [], 
     res.setHeader('content-type', 'text/html')
     res.end(`<!doctype html><title>${req.url}</title><h1>${req.url}</h1>`)
   })
-  await new Promise((r) => server.listen(47811, '127.0.0.1', r))
+  await new Promise((r) => server.listen(BASE, '127.0.0.1', r))
   let ids = []
   if (!keep) {
     ids = extensions.map((e) => addExtension(dir, e?.from, e?.change))

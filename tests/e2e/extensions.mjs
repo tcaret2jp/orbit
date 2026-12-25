@@ -45,6 +45,7 @@ try {
   console.log('events')
   await check('hasListener and removeListener work', () => sw('app1', `(() => { const f = () => {}; const e = chrome.tabs.onUpdated; e.addListener(f); const a = e.hasListener(f); e.removeListener(f); return a && !e.hasListener(f) })()`))
   await check('missing APIs answer instead of throwing', () => sw('app1', `(async () => { chrome.tabGroups.onUpdated.addListener(() => {}); return (await chrome.bookmarks.getTree()).length === 1 && (await chrome.history.search({ text: '' })).length === 0 })()`))
+  await check('browser has all that chrome has', async () => (await sw('app1', `typeof browser === 'undefined' || (browser === chrome && !!browser.commands.onCommand)`)) === true)
   await check('errors reach a callback as lastError', () => sw('app1', `new Promise((ok) => chrome.tabs.get(99999, () => ok(/No tab/.test(chrome.runtime.lastError?.message))))`))
   await check('and a promise as a rejection', () => sw('app1', `chrome.tabs.get(99999).then(() => false, (e) => e.message === 'No tab with id: 99999.')`))
 

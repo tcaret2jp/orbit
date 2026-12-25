@@ -35,6 +35,8 @@ if (isWorker || location.href.startsWith('chrome-extension://')) {
 /** Copied into the page's own world: it may use nothing from outside itself. */
 function shim(bridge: Bridge): void {
   const chrome = (globalThis as any).chrome
+  // Chromium's own `browser` is another object, without what is added to `chrome`; uBlock Origin prefers it.
+  if ('browser' in globalThis) Object.defineProperty(globalThis, 'browser', { value: chrome, writable: true, enumerable: true, configurable: true })
   const manifest = chrome.runtime.getManifest()
   const has = (p: string): boolean => [...(manifest.permissions ?? []), ...(manifest.optional_permissions ?? [])].includes(p)
   const after = Object.isFrozen(chrome)

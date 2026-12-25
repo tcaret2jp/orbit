@@ -24,6 +24,11 @@ const PEEK_BAR = 36
 /** Height of the toolbar across the top of the window. It shows only while the sidebar is hidden. */
 export const TOP_BAR = 40
 
+/** Electron writes to the clipboard asynchronously, so a failure arrives later. */
+function copyText(text: string): void {
+  clipboard.writeText(text).catch((e: unknown) => console.error('Orbit: could not copy', e))
+}
+
 /** How long the launch animation plays before the page shows, and how long the page takes to grow in. */
 const LAUNCH_MS = 1150
 const INTRO_MS = 420
@@ -1627,7 +1632,7 @@ export class Orbit {
       case 'copyUrl': {
         const id = this.activeViewId()
         const url = id ? this.info.get(id)?.url || s.apps[id]?.url || s.tabs[id]?.url : undefined
-        if (url) clipboard.writeText(url)
+        if (url) copyText(url)
         break
       }
       case 'siteControls':
@@ -1812,7 +1817,7 @@ export class Orbit {
         { label: fav ? 'お気に入りから外す' : 'お気に入りにする', click: () => this.run({ type: 'setFavorite', appId: id, favorite: !fav }) },
         beside,
         { label: '通知をミュート', type: 'checkbox', checked: !!app.muted, click: () => this.setState(M.updateApp(this.state, id, { muted: !app.muted })) },
-        { label: 'URL をコピー', click: () => clipboard.writeText(this.info.get(id)?.url ?? app.url) },
+        { label: 'URL をコピー', click: () => copyText(this.info.get(id)?.url ?? app.url) },
         ...this.sendMenu(this.info.get(id)?.url ?? app.url, this.info.get(id)?.title ?? app.name, id),
         { type: 'separator' },
         {
@@ -1824,7 +1829,7 @@ export class Orbit {
       const tab = s.tabs[id]
       items.push(
         { label: M.internalPage(tab.url) ? 'Orbit の設定' : `${M.loginApp(s, tab.appId)?.name ?? ''} のログインで開いています`, enabled: false },
-        { label: 'URL をコピー', click: () => clipboard.writeText(this.info.get(id)?.url ?? tab.url) },
+        { label: 'URL をコピー', click: () => copyText(this.info.get(id)?.url ?? tab.url) },
         ...this.sendMenu(this.info.get(id)?.url ?? tab.url, this.info.get(id)?.title ?? tab.title, tab.appId || undefined),
         beside,
         { type: 'separator' },
@@ -1921,7 +1926,7 @@ export class Orbit {
       items.push(
         { label: '新しいタブで開く', click: () => appId && this.openTab(appId, params.linkURL, true, { opener: viewId }) },
         { label: 'Peek で開く（Shift+クリック）', click: () => appId && this.openPeek(params.linkURL, appId) },
-        { label: 'リンクをコピー', click: () => clipboard.writeText(params.linkURL) },
+        { label: 'リンクをコピー', click: () => copyText(params.linkURL) },
         { type: 'separator' },
       )
     }
